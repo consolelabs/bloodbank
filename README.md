@@ -98,10 +98,10 @@ Tests: `npm test`, and `blood test` in `cli/`.
 
 Fonts in `site/fonts/` are Anton, Sometype Mono and JetBrains Mono, under the SIL Open Font License.
 
----
-
-<p align="center">Built by <a href="https://console.so">Console Labs</a></p>
-
 ## License
 
 [MIT](LICENSE), © 2026 Console Labs. This covers our code. The package READMEs and descriptions in `data/` belong to their authors, and the fonts keep their own license.
+
+---
+
+<p align="center">Built by <a href="https://console.so">Console Labs</a></p>

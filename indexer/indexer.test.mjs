@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { latestTag, parseManifest, skipPath } from "./manifest.mjs";
+import { render, summary } from "./markdown.mjs";
+import { addArgs, idOf, isLibrary, listed, mergeGrants, missingCaps, onlyBenchmarks, usedBy } from "./rules.mjs";
+
+test("reads a manifest, ignoring comments and nested names", () => {
+  const m = parseManifest(`/// \`ssh\`: talks to servers.
+Package {
+    // name: "wrong"
+    name: "ssh", version: "1.2.0"
+    caps: [.Net, .Fs]
+    deps: [
+        Dep { name: "http", source: .Blood }
+        Dep { name: "wire" }
+    ]
+}`);
+  assert.equal(m.name, "ssh");
+  assert.equal(m.version, "1.2.0");
+  assert.equal(m.entry, null);
+  assert.deepEqual(m.caps, ["Net", "Fs"]);
+  assert.deepEqual(m.deps.map((d) => d.name), ["http", "wire"]);
+  assert.equal(m.doc, "`ssh`: talks to servers.");
+  assert.equal(parseManifest('{"type": "recipe"}'), null);
+});
+
+test("a package with an entry is an app", () => {
+  assert.equal(isLibrary({ name: "x", entry: "x.main" }), false);
+  assert.equal(isLibrary({ name: "x.y", entry: null }), true);
+  assert.equal(isLibrary({ name: "x-y", entry: null }), false);
+});
+
+test("tests, examples and vendored code are skipped; ordinary folders aren't", () => {
+  for (const p of ["tests/a/package.blood", "a/fixture-workspace/package.blood", "vendor/ui/package.blood"]) assert.ok(skipPath(p), p);
+  for (const p of ["package.blood", "pkg/contest/package.blood", "latest/package.blood"]) assert.ok(!skipPath(p), p);
+});
+
+test("tags sort by number, not text", () => {
+  assert.equal(latestTag(["v0.9.0", "v0.10.0", "v0.11.0-rc1", "nightly"]), "v0.10.0");
+  assert.equal(latestTag(["nightly"]), null);
+});
+
+test("a hyphenated repository gets --name", () => {
+  assert.deepEqual(addArgs({ repo: "t/blood-nfd", path: "", name: "nfd" }, "v0.1.0"), ["add", "github:t/blood-nfd@v0.1.0", "--name", "nfd"]);
+  assert.deepEqual(addArgs({ repo: "t/uuid", path: "", name: "uuid" }, "v1.0.0", { caps: ["Random"], ffi: true }), ["add", "github:t/uuid@v1.0.0", "--caps", "Random", "--allow-ffi"]);
+  assert.deepEqual(addArgs({ official: true, name: "csv", repo: "anomalyco/blood", path: "pkg/csv" }, "v0.0.19"), ["add", "csv"]);
+});
+
+test("app internals, duplicates and copies of Blood's packages aren't listed", () => {
+  const p = (repo, path, name, more = {}) => ({ repo, path, name, entry: null, doc: "", siblings: 2, ...more });
+  const r = listed([p("a/lib", "", "lib"), p("a/lib", "", "lib"), p("a/app", "app", "app", { entry: "app.main" }), p("a/app", "core", "core"),
+    p("a/app", "wire", "wire", { doc: "Packet formats." }), p("b/fork", "pkg/csv", "csv")], [{ official: true, name: "csv" }]);
+  assert.deepEqual(r.packages.map(idOf), ["csv", "a/lib", "a/app/wire"]);
+  assert.equal(r.internal, 1);
+});
+
+test("access the type-checker asks for is found", () => {
+  const d = "`m.load` needs `std.sys.Fs` (`.Fs`), which its external package was not granted: add `.Fs` to its `Dep { caps: [...] }`";
+  assert.deepEqual(missingCaps([d, d, "type_mismatch: expected `u64`"]), [{ symbol: "m.load", cap: "Fs" }]);
+});
+
+test("benchmark errors alone don't count as a failure", () => {
+  const b = "[access] rejected service_wiring: `std.perf.Bencher.step` uses the machine itself, whatever layer it is given";
+  assert.ok(onlyBenchmarks([b, b]));
+  assert.ok(!onlyBenchmarks([b, "[check] rejected type_mismatch"]));
+  assert.ok(!onlyBenchmarks([]));
+});
+
+test("late grants merge with the ones Blood suggested", () => {
+  assert.deepEqual(mergeGrants(['Grant { via: ["a", "b"], caps: [.Net], allow_ffi: true }'], { '["a","b"]': ["Fs"], '["a","c"]': ["Env"] }),
+    ['Grant { via: ["a", "b"], caps: [.Fs, .Net], allow_ffi: true }', 'Grant { via: ["a", "c"], caps: [.Env] }']);
+});
+
+test("counts the other repositories that use a package, each once", () => {
+  const list = [{ name: "http", official: true, repo: "anomalyco/blood", path: "" }, { name: "x", repo: "a/x", path: "" }];
+  const http = { name: "http", source: "Blood" }, x = { name: "x", source: "Git", repo: "A/x", path: "" };
+  const n = usedBy([{ repo: "b/app", deps: [http, x] }, { repo: "b/app", deps: [http] }, { repo: "a/x", deps: [x, { name: "http", source: "Workspace" }] }], list);
+  assert.deepEqual([n.get(idOf(list[0])), n.get(idOf(list[1]))], [1, 1]);
+});
+
+const base = { root: "https://github.com/a/b/blob/s/", dir: "https://github.com/a/b/blob/s/docs/" };
+test("a hostile README can't add markup or unsafe links", () => {
+  const html = render(`<script>alert(1)</script> <img src=x onerror=alert(1)>
+[a](javascript:alert(1)) [b](data:text/html,x) [c](https://ok.dev/"onmouseover="x) **<b onclick=x>hi</b>**
+
+\`\`\`
+<script>x</script>
+\`\`\``, base);
+  assert.doesNotMatch(html, /<(script|img|b)\b/i);
+  assert.doesNotMatch(html, /href="(javascript|data)/i);
+  assert.doesNotMatch(html, /<[^>]*\son\w+=/i);
+  assert.match(html, /&lt;script&gt;x/);
+});
+
+test("links resolve inside the repository, and code is left alone", () => {
+  assert.match(render("[g](guide.md) and `a * b * c`", base), /href="https:\/\/github.com\/a\/b\/blob\/s\/docs\/guide.md".*<code>a \* b \* c<\/code>/);
+  assert.equal(summary("# T\n\n[![x](y)](z)\n\n> Experimental. Do not use this in production.\n\nReads **files** quickly and safely.\n"), "Reads files quickly and safely.");
+  assert.equal(summary("# Shiba for Blood\n\n> Careful.\n\n## Install\n\nAdd these lines to your manifest file.\n"), "Shiba for Blood");
+});

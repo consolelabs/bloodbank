@@ -1,0 +1,140 @@
+/// The index and the rules for reading it. Nothing here touches files, the network or other programs.
+namespace bloodbank
+
+/// One package in `index.json`.
+@derive(std.Json)
+pub struct Pack {
+    id: str,
+    name: str,
+    version: str,
+    description: str,
+    repo: str,
+    official: bool,
+    stars: u64,
+    license: str,
+    status: str,
+    message: str,
+    args: Vec<str>,
+    access: Vec<str>,
+    native: bool,
+    grants: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct Index {
+    format: u64,
+    checked_at: str,
+    blood: str,
+    packages: Vec<Pack>,
+}
+
+pub enum Problem {
+    BadIndex { why: str },
+    Unknown { name: str },
+    Ambiguous { name: str, ids: Vec<str> },
+}
+
+/// Reads an index, refusing a format this version doesn't know.
+pub fn read_index(text: str) -> Index fails { Problem } {
+    let index = try { std.json.decode<Index>(text)? } catch {
+        std.json.Bad { at, .. } => fail .BadIndex("it isn't a Bloodbank index (byte $at)"),
+    }
+    if index.format != 1 { fail .BadIndex("it uses format ${index.format}, and this version reads format 1") }
+    index
+}
+
+pub fn Pack.works(p: Pack) -> bool { p.status == "works" }
+
+/// What the status word means, for people.
+pub fn Pack.verdict(p: Pack) -> str {
+    if p.status == "works" { "works" }
+    else if p.status == "fails" { "fails check" }
+    else if p.status == "no-install" { "won't install" }
+    else { "not checked" }
+}
+
+/// Whether adding `p` lets any code reach outside the program. This reads the command that will run as well as the
+/// index's own summary, so an index whose summary leaves something out still can't skip the question.
+pub fn Pack.wants_access(p: Pack) -> bool { p.access.len() > 0 || p.native || p.grants.len() > 0 || granting_flags(p.args).len() > 0 }
+
+/// The parts of an install command that hand out access, such as `--caps Net`.
+pub fn granting_flags(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..args.len() {
+        let a = args[i]
+        if a.starts_with("--caps") || a.starts_with("--allow") {
+            if !a.contains("=") && i + 1 < args.len() && !args[i + 1].starts_with("-") { out.push("$a ${args[i + 1]}") }
+            else { out.push(a.clone()) }
+        }
+    }
+    out
+}
+
+/// How well `p` matches every one of `words` (lower case); 0 means it doesn't.
+pub fn score(p: Pack, words: Vec<str>) -> u64 {
+    let name = p.name.lower()
+    let rest = "${p.id} ${p.description}".lower()
+    let total: u64 = 1
+    for w in words {
+        if name == w { total += 100 }
+        else if name.starts_with(w) { total += 40 }
+        else if name.contains(w) { total += 20 }
+        else if rest.contains(w) { total += 1 }
+        else { return 0 }
+    }
+    total
+}
+
+/// Positions of the packages matching `words`, best first. Ties keep the index's order.
+pub fn search(index: Index, words: Vec<str>, broken: bool) -> Vec<u64> {
+    let hits: Vec<(u64, u64)> = []
+    for i in 0..index.packages.len() {
+        let p = index.packages[i]
+        if !broken && !p.works() { continue }
+        let s = score(p, words)
+        if s > 0 { hits.push((s, i)) }
+    }
+    hits.sort_by({ (a: (u64, u64), b: (u64, u64)) -> Ordering =>
+        if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) }
+    })
+    [h.1 for h in hits]
+}
+
+/// The position of the package called `name`: a full id, or a name only one package has.
+pub fn find(index: Index, name: str) -> u64 fails { Problem } {
+    let want = name.lower()
+    let ids: Vec<str> = []
+    let at: u64 = 0
+    for i in 0..index.packages.len() {
+        let p = index.packages[i]
+        if p.id.lower() == want { return i }
+        if p.name.lower() == want { ids.push(p.id.clone()); at = i }
+    }
+    if ids.len() == 0 { fail .Unknown(name.clone()) }
+    if ids.len() > 1 { fail .Ambiguous { name: name.clone(), ids } }
+    at
+}
+
+/// Whether `args` is a `blood pkg add` command. The index comes from outside, so nothing else is ever run.
+pub fn is_add(args: Vec<str>) -> bool {
+    args.len() >= 3 && args[0] == "pkg" && args[1] == "add" && !args[2].starts_with("-")
+}
+
+/// `manifest` with `grants` added, or `.None` when that needs a person: it already has grants, or has no closing brace.
+pub fn with_grants(manifest: str, grants: Vec<str>) -> Option<str> {
+    if manifest.contains("grants:") { return .None }
+    let text = manifest.trim()
+    if !text.ends_with("}") { return .None }
+    let out: str = text[0..text.len() - 1].trim_end()
+    out.push("\n")
+    out.push(grant_block(grants, "    "))
+    out.push("}\n")
+    .Some(out)
+}
+
+pub fn grant_block(grants: Vec<str>, pad: str) -> str {
+    let out = "${pad}grants: [\n"
+    for g in grants { out.push("${pad}    ${g}\n") }
+    out.push("${pad}]\n")
+    out
+}

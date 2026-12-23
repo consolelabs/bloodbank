@@ -1,0 +1,11 @@
+{
+  "name": "bloodbank",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "discover": "node indexer/official.mjs && node indexer/discover.mjs && node indexer/readmes.mjs",
+    "check": "node indexer/check.mjs",
+    "build": "node indexer/build.mjs",
+    "test": "node --test indexer/*.test.mjs"
+  }
+}

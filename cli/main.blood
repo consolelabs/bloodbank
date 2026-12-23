@@ -1,0 +1,65 @@
+namespace bloodbank
+
+const VERSION: str = "0.1.0"
+
+@derive(cli.Command)
+priv enum Cmd {
+    @cli.Command(help: "Search packages by name and description")
+    Search {
+        @cli.Command(help: "Include packages that don't work on the checked Blood version")
+        all: bool,
+        @cli.Command(short: "n", default: "20", value_name: "N", help: "Show at most N packages")
+        limit: u64,
+        @cli.Command(positional: true, value_name: "WORD", help: "Words to look for")
+        words: Vec<str>,
+    },
+    @cli.Command(help: "Show one package: status, access and install command")
+    Info {
+        @cli.Command(positional: true, value_name: "PACKAGE", help: "A name, or an id like owner/repo/path")
+        name: str,
+    },
+    @cli.Command(help: "Add a package to the project in this folder")
+    Add {
+        @cli.Command(help: "Allow the access the package asks for")
+        allow: bool,
+        @cli.Command(help: "Add it even if its check failed")
+        force: bool,
+        @cli.Command(long: "dry-run", help: "Print the command without running it")
+        dry_run: bool,
+        @cli.Command(positional: true, value_name: "PACKAGE", help: "A name, or an id like owner/repo/path")
+        name: str,
+    },
+    @cli.Command(help: "Replace the saved index with one from a file or https address")
+    Update {
+        @cli.Command(positional: true, value_name: "SOURCE", help: "A path or https address of index.json")
+        source: str,
+    },
+}
+
+/// Bloodbank finds Blood packages and adds them with a tested install command.
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(long: "index", value_name: "FILE", env: "BLOODBANK_INDEX", help: "Read this index instead of ~/.bloodbank/index.json")
+    index: Option<str>,
+    cmd: Cmd,
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try {
+        let c = cli.parse_versioned<Cli>("bloodbank", VERSION, std.os.args())?
+        let path = index_path(c.index)
+        match c.cmd {
+            .Search { all, limit, words } => run_search(load(path)?, words, all, limit)?,
+            .Info(name) => run_info(load(path)?, name)?,
+            .Add { allow, force, dry_run, name } => run_add(load(path)?, name, AddOptions { allow, force, dry_run })?,
+            .Update(source) => run_update(path, source)?,
+        }
+    } catch {
+        Problem.BadIndex(why) => complain("can't use the index: $why"),
+        Problem.Unknown(name) => complain("no package called '$name'. Try: bloodbank search $name --all"),
+        Problem.Ambiguous { name, ids } => complain("more than one package is called '$name'. Use one of these ids:\n  ${std.text.join(ids, "\n  ")}"),
+        std.sys.IoError { path, .. } => complain("can't read or write ${path}"),
+        std.Malformed { .. } => complain("a file isn't valid UTF-8 text"),
+        u => cli.report(u),
+    }
+}

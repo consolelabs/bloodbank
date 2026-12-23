@@ -1,0 +1,100 @@
+namespace bloodbank
+
+priv fn pack(id: str, name: str, status: str) -> Pack {
+    Pack {
+        id: id.clone(), name: name.clone(), version: "1.0.0", description: "Reads and writes things", repo: "ada/tools", official: false, stars: 0,
+        license: "MIT", status: status.clone(), message: "", args: ["pkg", "add", "github:ada/tools@v1.0.0"], access: [], native: false, grants: [],
+    }
+}
+
+priv fn sample() -> Index {
+    Index { format: 1, checked_at: "", blood: "0.0.19", packages: [
+        pack("ada/tools/jsonc", "jsonc", "works"), pack("json", "json", "works"),
+        pack("bob/json5", "json5", "fails"), pack("ada/x/wire", "wire", "works"), pack("bob/wire", "wire", "works"),
+    ] }
+}
+
+test "an index survives being written and read" {
+    let back = read_index(std.json.encode(sample()))?
+    assert back.packages.len() == 5
+    assert back.packages[2].status == "fails"
+}
+
+test "an unknown format is refused" {
+    let odd = Index { format: 2, ..sample() }
+    assert (try read_index(std.json.encode(odd))).is_err()
+    assert (try read_index("<html>")).is_err()
+}
+
+test "an exact name comes first and broken packages stay hidden" {
+    let index = sample()
+    assert search(index, ["json"], false) == [1, 0]
+    assert search(index, ["json"], true) == [1, 0, 2]
+    assert search(index, ["json", "nothing"], true).len() == 0
+}
+
+test "find takes an id, a unique name, and refuses a shared one" {
+    let index = sample()
+    assert find(index, "JSONC")? == 0
+    assert find(index, "bob/wire")? == 4
+    assert (try find(index, "wire")).err() is .Some(.Ambiguous { .. })
+    assert (try find(index, "nope")).err() is .Some(.Unknown(_))
+}
+
+test "only a package add command is ever run" {
+    assert is_add(["pkg", "add", "github:a/b@v1"])
+    assert !is_add(["run", "add", "x"])
+    assert !is_add(["pkg", "add", "--path"])
+    assert !is_add([])
+}
+
+test "grants go inside the manifest, and never over existing ones" {
+    let g: Vec<str> = ["Grant { via: [\"http\", \"tls\"], caps: [.Fs] }"]
+    let .Some(out) = with_grants("Package {\n    name: \"app\"\n}\n", g) else { assert false; return }
+    assert out == "Package {\n    name: \"app\"\n    grants: [\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n    ]\n}\n"
+    assert with_grants(out, g) is .None
+}
+
+test "add asks before giving a package access, and changes nothing" {
+    let index = sample()
+    index.packages[0].access.push("Net")
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text("package.blood", "Package { name: \"app\" }\n")?
+        assert run_add(index, "jsonc", AddOptions {})? == 1
+        assert std.sys.Fs.read_text("package.blood")? == "Package { name: \"app\" }\n"
+        assert run_add(index, "jsonc", AddOptions { allow: true })? == 0
+    }
+}
+
+test "access in the command counts even when the index doesn't mention it" {
+    let index = sample()
+    index.packages[0].args.push("--allow-ffi")
+    index.packages[0].args.push("--caps")
+    index.packages[0].args.push("Fs,Net")
+    assert granting_flags(index.packages[0].args) == ["--allow-ffi", "--caps Fs,Net"]
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text("package.blood", "Package { name: \"app\" }\n")?
+        assert run_add(index, "jsonc", AddOptions {})? == 1
+        assert run_add(index, "jsonc", AddOptions { allow: true })? == 0
+    }
+}
+
+test "add refuses a package whose check failed unless forced" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text("package.blood", "Package { name: \"app\" }\n")?
+        assert run_add(sample(), "json5", AddOptions {})? == 1
+        assert run_add(sample(), "json5", AddOptions { force: true })? == 0
+    }
+}
+
+test "update saves a good index and keeps the old one when the new one is bad" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text("/new.json", std.json.encode(sample()))?
+        std.sys.write_text("/bad.json", "nope")?
+        assert run_update("/home/index.json", "/new.json")? == 0
+        let bad: Option<u8> = try run_update("/home/index.json", "/bad.json")
+        assert bad is .None
+        assert load("/home/index.json")?.packages.len() == 5
+        assert run_update("/home/index.json", "http://example.com/index.json")? == 1
+    }
+}

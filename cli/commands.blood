@@ -1,0 +1,141 @@
+/// The commands. They reach the machine only through services, so tests can replace it.
+namespace bloodbank
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+/// Prints `why` as an error and gives the exit status for it.
+pub fn complain(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloodbank: $why")
+    1
+}
+
+pub fn index_path(given: Option<str>) -> str needs { std.sys.Env } {
+    if given is .Some(p) { return p.clone() }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", ".bloodbank/index.json")
+}
+
+pub fn load(path: str) -> Index needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Problem } {
+    if !std.sys.Fs.exists(path)? {
+        fail .BadIndex("there is none at $path. Get one with: bloodbank update SOURCE")
+    }
+    read_index(std.sys.Fs.read_text(path)?)?
+}
+
+pub fn run_search(index: Index, words: Vec<str>, all: bool, limit: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let lower = [w.lower() for w in words]
+    let hits = search(index, lower, all)
+    if hits.len() == 0 {
+        let hidden = search(index, lower, true).len()
+        if hidden > 0 { return complain("nothing that works on Blood ${index.blood}. $hidden others match; show them with --all") }
+        return complain("no packages match")
+    }
+    let shown: u64 = 0
+    for at in hits {
+        if shown == limit { break }
+        let p = index.packages[at]
+        let mark = if p.works() { "" } else { "  [${p.verdict()}]" }
+        say("${p.name}  ${p.version}${mark}".trim_end())?
+        if p.description.len() > 0 { say("    ${p.description}")? }
+        if !p.official { say("    ${p.id}")? }
+        shown += 1
+    }
+    if hits.len() > shown { say("\n${hits.len() - shown} more. Show them with -n ${hits.len()}")? }
+    0
+}
+
+pub fn run_info(index: Index, name: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, Problem } {
+    let p = index.packages[find(index, name)?]
+    say("${p.name} ${p.version}".trim_end())?
+    if p.description.len() > 0 { say(p.description)? }
+    say("")?
+    say("On Blood ${index.blood}: ${p.verdict()}")?
+    if p.message.len() > 0 { say(p.message)? }
+    say("Source:  https://github.com/${p.repo}")?
+    say("License: ${if p.license.len() > 0 { p.license.clone() } else { "not stated on GitHub" }}")?
+    say("Can use: ${access_text(p)}")?
+    say("Install: blood ${std.text.join(p.args, " ")}")?
+    0
+}
+
+pub fn access_text(p: Pack) -> str {
+    let parts = [a.clone() for a in p.access]
+    if p.native { parts.push("native code") }
+    if parts.len() == 0 && p.wants_access() { return "access its summary doesn't list" }
+    if parts.len() == 0 { return if p.works() { "nothing outside your program" } else { "unknown until it works" } }
+    std.text.join(parts, ", ")
+}
+
+/// What the person agreed to on the command line.
+@derive(Copy)
+pub struct AddOptions {
+    allow: bool = false,
+    force: bool = false,
+    dry_run: bool = false,
+}
+
+pub fn run_add(index: Index, name: str, opts: AddOptions) -> u8
+needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Problem } {
+    let p = index.packages[find(index, name)?]
+    if !is_add(p.args) { fail .BadIndex("its entry for ${p.name} isn't an install command") }
+    if opts.dry_run {
+        if p.grants.len() > 0 { say("Add to package.blood:\n${grant_block(p.grants, "    ")}")? }
+        say("blood ${std.text.join(p.args, " ")}")?
+        return 0
+    }
+    if !p.works() && !opts.force {
+        let why = if p.message.len() > 0 { "\n${p.message}" } else { "" }
+        return complain("${p.name}: ${p.verdict()} on Blood ${index.blood}${why}\nTo try anyway, use --force")
+    }
+    if p.wants_access() && !opts.allow {
+        let flags = granting_flags(p.args)
+        let shown = "${p.name} asks to use: ${access_text(p)}."
+        if flags.len() > 0 { shown.push("\nIts install command includes: ${std.text.join(flags, ", ")}") }
+        if p.grants.len() > 0 { shown.push("\nIt adds this to package.blood:\n${grant_block(p.grants, "    ").trim_end()}") }
+        return complain("$shown\nTo allow that, use --allow")
+    }
+    if !std.sys.Fs.exists("package.blood")? { return complain("no package.blood here. Go to your project's folder first") }
+    let before = std.sys.Fs.read_text("package.blood")?
+    if p.grants.len() > 0 {
+        let .Some(edited) = with_grants(before, p.grants) else {
+            return complain("your package.blood already has grants. Add these to them, then run the command below:\n${grant_block(p.grants, "    ")}blood ${std.text.join(p.args, " ")}")
+        }
+        std.sys.Fs.write_atomic("package.blood", std.bytes.of_str(edited))?
+    }
+    let out = try { std.sys.Process.run_status(blood(p.args))? } catch {
+        std.sys.IoError { .. } => {
+            restore(before, p.grants)?
+            return complain("couldn't start blood. Is it installed and on your PATH?")
+        },
+    }
+    if out.status == (.Code(0)) { return 0 }
+    restore(before, p.grants)?
+    complain("blood couldn't add ${p.name}; your package.blood is unchanged")
+}
+
+/// Puts `package.blood` back as it was when grants were written to it.
+priv fn restore(before: str, grants: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if grants.len() > 0 { std.sys.Fs.write_atomic("package.blood", std.bytes.of_str(before))? }
+}
+
+priv fn blood(args: Vec<str>) -> std.sys.Command {
+    std.sys.Command { program: "blood", args: args.clone(), cwd: "", stdout: .Inherit, stderr: .Inherit, timeout_ns: 0 }
+}
+
+pub fn run_update(path: str, source: str) -> u8
+needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Problem } {
+    if source.starts_with("http://") { return complain("use an https address, so nobody can change the index on the way") }
+    let text = if source.starts_with("https://") {
+        let got = std.sys.Process.run_status(std.sys.Command {
+            program: "curl", args: ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "--", source.clone()],
+            cwd: "", stdout: .Capture, stderr: .Inherit, timeout_ns: 0,
+        })?
+        if got.status != (.Code(0)) { return complain("couldn't download $source") }
+        got.stdout.clone()
+    } else { std.sys.Fs.read_text(source)? }
+    let index = read_index(text)?
+    let dir = std.path.parent(path) ?? ""
+    if dir.len() > 0 { std.sys.Fs.make_dir_all(dir)? }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+    say("Saved ${index.packages.len()} packages, checked on Blood ${index.blood}")?
+    0
+}

@@ -1,0 +1,6 @@
+dist/
+node_modules/
+cli/.blood/
+cli/bloodbank
+prototypes/
+.DS_Store

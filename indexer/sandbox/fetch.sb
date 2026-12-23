@@ -1,0 +1,10 @@
+(version 1)
+; Used while Blood downloads packages. Network is on; the home folder is unreadable.
+(allow default)
+(deny file-write*)
+; No keychain: that is where the GitHub CLI and git keep sign-ins.
+(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd"))
+(allow file-write* (subpath (param "WORK")) (subpath (param "CACHE")) (literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr"))
+(deny file-read* (subpath "/Users") (subpath "/Volumes"))
+(allow file-read-metadata (subpath "/Users"))
+(allow file-read* (subpath (param "TOOLCHAIN")) (subpath (param "WORK")) (subpath (param "CACHE")))

@@ -1,0 +1,6 @@
+/// `bloodbank`: finds Blood packages and adds them with a tested install command.
+Package {
+    name: "bloodbank"
+    version: "0.1.0"
+    entry: "bloodbank.main"
+}

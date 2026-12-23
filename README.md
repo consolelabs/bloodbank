@@ -1,6 +1,6 @@
 # Blood Bank
 
-A directory of packages for the [Blood](https://blood-lang.org) language: **[consolelabs.github.io/bloodbank](https://consolelabs.github.io/bloodbank/)**
+A directory of packages for the [Blood](https://blood-lang.org) language: **[bloodbank.console.so](https://bloodbank.console.so/)**
 
 It finds libraries on GitHub, runs each one's install command in a new project, type-checks the result, and publishes what happened. Built by [Console Labs](https://console.so). It isn't made by or affiliated with Blood or Anomaly, and "works" is not a security review.
 
@@ -10,7 +10,7 @@ It finds libraries on GitHub, runs each one's install command in a new project, 
 
 ```sh
 cd cli && blood build -o ./bloodbank
-./bloodbank update https://consolelabs.github.io/bloodbank/index.json
+./bloodbank update https://bloodbank.console.so/index.json
 ./bloodbank search uuid
 ./bloodbank info uuid
 ```

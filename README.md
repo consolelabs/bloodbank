@@ -1,8 +1,35 @@
-# Blood Bank
+<p align="center">
+  <a href="https://bloodbank.console.so/"><img src=".github/assets/banner.png" alt="Blood Bank: a directory of packages for the Blood language. Each one is installed, then type-checked." width="100%"></a>
+</p>
 
-A directory of packages for the [Blood](https://blood-lang.org) language: **[bloodbank.console.so](https://bloodbank.console.so/)**
+<p align="center">
+  <a href="https://bloodbank.console.so/"><img src="https://img.shields.io/website?url=https%3A%2F%2Fbloodbank.console.so&amp;label=site&amp;up_message=bloodbank.console.so&amp;style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Site status"></a>
+  <a href="https://github.com/consolelabs/bloodbank/actions/workflows/deploy.yml"><img src="https://img.shields.io/github/actions/workflow/status/consolelabs/bloodbank/deploy.yml?branch=main&amp;label=deploy&amp;style=flat-square&amp;labelColor=0a0a0a" alt="Deploy status"></a>
+  <a href="https://bloodbank.console.so/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbloodbank.console.so%2Findex.json&amp;query=%24.packages.length&amp;label=packages&amp;style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Number of packages listed"></a>
+  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbloodbank.console.so%2Findex.json&amp;query=%24.blood&amp;label=checked%20on%20Blood&amp;style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Blood version used for the checks"></a>
+  <a href="https://github.com/consolelabs/bloodbank/commits/main"><img src="https://img.shields.io/github/last-commit/consolelabs/bloodbank?style=flat-square&amp;labelColor=0a0a0a&amp;color=dc1f3a" alt="Last commit"></a>
+</p>
 
-It finds libraries on GitHub, runs each one's install command in a new project, type-checks the result, and publishes what happened. Built by [Console Labs](https://console.so). It isn't made by or affiliated with Blood or Anomaly, and "works" is not a security review.
+<p align="center">
+  <a href="https://bloodbank.console.so/"><b>Browse packages</b></a> ·
+  <a href="#command-line-tool">Command-line tool</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#build-the-site">Build the site</a>
+</p>
+
+Blood Bank finds libraries for the [Blood](https://blood-lang.org) language on GitHub, runs each one's install command in a new project, type-checks the result, and publishes what happened.
+
+| Result | What it means |
+|---|---|
+| 🩸 **Works** | It installed and type-checked |
+| ⚠️ **Fails check** | It installed, but type-checking failed |
+| ⛔ **Won't install** | The install command failed |
+| ⚪ **Not checked** | No result yet, or the check ran out of time |
+
+<a href="https://bloodbank.console.so/"><img src=".github/assets/screenshot.png" alt="The Blood Bank site, showing how many packages work and a list of packages with their results" width="100%"></a>
+
+> [!NOTE]
+> "Works" is not a security review. Blood Bank isn't made by or affiliated with Blood or Anomaly.
 
 ## Command-line tool
 
@@ -67,3 +94,7 @@ Packages are never run, and neither are their tests.
 Tests: `npm test`, and `blood test` in `cli/`.
 
 Fonts in `site/fonts/` are Anton, Sometype Mono and JetBrains Mono, under the SIL Open Font License.
+
+---
+
+<p align="center">Built by <a href="https://console.so">Console Labs</a></p>

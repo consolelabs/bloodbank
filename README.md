@@ -57,9 +57,9 @@ Every push to `main` builds and publishes the site with GitHub Actions.
 
 ## Refresh the data
 
-The `Daily check` workflow finds new and changed packages, checks them on a GitHub-hosted Mac, commits the results to `data/` and publishes the site. It has no timer yet, so results are refreshed by hand for now. Failures get another try after a week. A new Blood release means everything is checked again.
+The `Daily check` workflow finds new and changed packages, checks them on a GitHub-hosted Linux machine, commits the results to `data/` and publishes the site. It has no timer yet, so results are refreshed by hand for now. Failures get another try after a week. A new Blood release means everything is checked again.
 
-To run it by hand you need macOS on Apple Silicon, Node 22 or newer, Blood in `~/.blood`, and the GitHub CLI signed in.
+To run it by hand you need Linux with `bubblewrap`, or macOS on Apple Silicon, plus Node 22 or newer, Blood in `~/.blood`, and the GitHub CLI signed in. The published results come from Linux, and `npm run check` checks everything again if the last results came from another system.
 
 ```sh
 npm run discover   # finds packages: about a minute
@@ -73,11 +73,11 @@ Results are kept per Blood version in `data/checks.json`, so history builds up a
 
 ## Safety
 
-`blood check` may run a package's compile-time code, so strangers' code is handled in a macOS sandbox (`indexer/sandbox/`):
+`blood check` may run a package's compile-time code, so strangers' code is handled in a sandbox (`indexer/sandbox.mjs`: bubblewrap on Linux, `sandbox-exec` on macOS):
 
 - Downloading has network access but can't read your home folder.
 - Checking has no network either, and can write only to a throwaway folder.
-- Neither sees your environment variables, and both are cut off from the macOS keychain.
+- Neither sees your environment variables. On macOS, both are cut off from the keychain.
 - The checker tests the sandbox first and stops if it lets anything through.
 
 Packages are never run, and neither are their tests.

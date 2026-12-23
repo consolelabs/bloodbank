@@ -109,7 +109,7 @@ ${body}
 <footer class="foot"><div class="wrap"><div class="made"><a class="cl" href="https://console.so" rel="noopener"><span>built by</span><img src="${root}console-labs.png" alt="" width="30" height="30"><b>console_labs<i>_</i></b></a>
 <nav aria-label="Project links"><a href="${root}about.html">How checks work</a><a href="${REPO}" rel="noopener">GitHub</a><a href="${REPO}/issues" rel="noopener">Report a wrong result</a><a href="https://blood-lang.org" rel="noopener">Blood language</a></nav></div>
 <p>${NAME} is a community project. It isn't made by or affiliated with Blood or Anomaly.</p>
-<p>Checked ${day(checkedAt)} on Blood ${esc(latest)}, macOS arm64. "Works" means it installs and passes blood check. It isn't a security review.</p></div></footer>
+<p>Checked ${day(checkedAt)} on Blood ${esc(latest)}, Linux x86-64. "Works" means it installs and passes blood check. It isn't a security review.</p></div></footer>
 ${scripts}<script src="${root}site.js" defer></script><script type="module" src="${BEACON}" data-cf-beacon='{"token": "${BEACON_TOKEN}", "spa": false}'></script></body></html>
 `;
 const top = (root) => `<header class="wrap bar-top"><a class="brand" href="${root}index.html" aria-label="${NAME} home">${lockup}</a><a class="back" href="${root}index.html">All packages</a></header>`;
@@ -166,7 +166,7 @@ const about = `${top("")}<main class="wrap prose"><h1>How checks work</h1>
 <dt>Won't install</dt><dd>The install command failed. The page shows why.</dd>
 <dt>Not checked</dt><dd>There is no result yet, or the check ran out of time.</dd></dl>
 <h2>Blood types</h2><p>Our shorthand for the strongest access a package needs. It isn't a safety rating, and it isn't part of Blood.</p><dl>${Object.entries(TYPES).map(([t, x]) => `<dt>Type ${t}</dt><dd>${x}</dd>`).join("")}<dt>Type ?</dt><dd>Won't install or isn't checked yet, so its access is unknown</dd></dl>
-<h2>What a check doesn't tell you</h2><p>It is not a security review, and it doesn't run the package or its tests. Checks run on macOS arm64 only, so a package made for Linux or Windows can fail here and work there.</p>
+<h2>What a check doesn't tell you</h2><p>It is not a security review, and it doesn't run the package or its tests. Checks run on Linux x86-64 only, so a package made for macOS or Windows can fail here and work there.</p>
 <h2>Which packages are listed</h2><p>Public GitHub repositories with a <code>package.blood</code> file that has no <code>entry</code>, the field that names a program to run. We leave out forks, tests, examples, copies of Blood's own packages, and ${internal} packages that look like internal parts of an app.</p>
 <p>To be found, make your repository public and add the <code>blood-lang</code> topic. A comment starting with <code>///</code> at the top of <code>package.blood</code> becomes the description.</p>
 <h2>Stars and use</h2><p>Stars belong to a whole GitHub repository, so every package in one repository shows the same number. "Used by" counts the public projects we found that depend on a package. Blood has no central registry, so nobody can count downloads.</p>

@@ -1,6 +1,7 @@
 {
   "name": "bloodbank",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "discover": "node indexer/official.mjs && node indexer/discover.mjs && node indexer/readmes.mjs",

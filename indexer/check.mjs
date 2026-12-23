@@ -1,18 +1,17 @@
 // Proves each library's install command: adds it to a new project, then runs `blood check`.
-// Every step that touches a stranger's code runs in a macOS sandbox. Refuses to run without one.
+// Every step that touches a stranger's code runs in a sandbox (sandbox.mjs). Refuses to run without one.
 import { execFile } from "node:child_process";
-import { readFile, writeFile, mkdir, rm, mkdtemp, realpath } from "node:fs/promises";
+import { access, readFile, writeFile, mkdir, rm, mkdtemp, realpath } from "node:fs/promises";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import { addArgs, grantLines, idOf, isDue, isHiccup, listed, mergeGrants, missingCaps, onlyBenchmarks, perLine } from "./rules.mjs";
+import { sandboxed } from "./sandbox.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const retry = process.argv.includes("--failed");
 const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
 // --minutes=N stops starting new checks after N minutes, so a run with a time limit can still save its results.
 const stopAt = Date.now() + 60_000 * (Number(process.argv.find((a) => a.startsWith("--minutes="))?.slice(10)) || Infinity);
-if (process.platform !== "darwin") throw new Error("check.mjs needs macOS: it relies on sandbox-exec");
+const os = process.platform;
 const blood = await realpath(join(homedir(), ".blood/default/blood"));
 const toolchain = dirname(blood);
 const base = await realpath(await mkdtemp(join(tmpdir(), "bloodbank-")));
@@ -24,8 +23,7 @@ const sh = (profile, cache, work, cwd, args, timeout) => new Promise((done) => {
     BLOOD_TOOLCHAIN: "local", BLOOD_TOOLCHAIN_AUTO: "0", BLOOD_PKG_CACHE: cache, BLOOD_PKG_OFFICIAL_REPO: officialRepo, GIT_TERMINAL_PROMPT: "0",
     ...(profile === "check" ? { BLOOD_OFFLINE: "1" } : {}),
   };
-  execFile("/usr/bin/sandbox-exec",
-    ["-D", "WORK=" + work, "-D", "CACHE=" + cache, "-D", "TOOLCHAIN=" + toolchain, "-f", join(here, "sandbox", profile + ".sb"), blood, ...args],
+  execFile(...sandboxed(profile, { work, cache, toolchain, cwd, read: [officialRepo] }, [blood, ...args]),
     { cwd, env, timeout, killSignal: "SIGKILL", maxBuffer: 64 << 20 },
     (err, stdout, stderr) => done({ code: err ? (err.killed ? "timeout" : err.code ?? 1) : 0, out: stdout, err: stderr }));
 });
@@ -36,15 +34,24 @@ const tidy = (s, work) => String(s).replaceAll(work, "").replace(/\.blood\/pkgs\
 async function proveSandbox() {
   const work = join(base, "proof");
   await mkdir(join(work, "tmp"), { recursive: true });
-  const t = (cmd, args, profile = "check") => new Promise((done) => execFile("/usr/bin/sandbox-exec",
-    ["-D", "WORK=" + work, "-D", "CACHE=" + work, "-D", "TOOLCHAIN=" + toolchain, "-f", join(here, "sandbox", profile + ".sb"), cmd, ...args],
+  const t = (cmd, args, profile = "check") => new Promise((done) => execFile(...sandboxed(profile, { work, cache: work, toolchain }, [cmd, ...args]),
     { timeout: 15000 }, (e) => done(!e)));
+  const exists = (f) => access(f).then(() => true, () => false);
+  // A file in the home folder, which nothing in the sandbox may read. Linux would show an empty home folder, not refuse.
+  const secret = join(homedir(), ".bloodbank-proof-" + process.pid);
   if (!(await t("/usr/bin/touch", [join(work, "ok")]))) throw new Error("sandbox blocks writes it should allow");
-  if (await t("/usr/bin/touch", [join(base, "escaped")])) throw new Error("sandbox let a write out");
-  for (const profile of ["check", "fetch"]) {
-    if (await t("/bin/ls", [homedir()], profile)) throw new Error("sandbox let the home folder be read while running " + profile);
-    if (await t("/usr/bin/touch", [join(base, "escaped-" + profile)], profile)) throw new Error("sandbox let a write out while running " + profile);
-  }
+  if (!(await t("/usr/bin/curl", ["-sS", "-m", "15", "-o", "/dev/null", "https://github.com"], "fetch"))) throw new Error("sandbox blocks downloads it should allow");
+  await writeFile(secret, "secret");
+  try {
+    for (const profile of ["check", "fetch"]) {
+      if (await t("/bin/cat", [secret], profile)) throw new Error("sandbox let the home folder be read while running " + profile);
+      const out = join(base, "escaped-" + profile);
+      await t("/usr/bin/touch", [out], profile);
+      if (await exists(out)) throw new Error("sandbox let a write out while running " + profile);
+      if (await t("/usr/bin/touch", [join(toolchain, "escaped")], profile)) throw new Error("sandbox let the toolchain be changed while running " + profile);
+      if (await t("/usr/bin/sudo", ["-n", "true"], profile)) throw new Error("sandbox let sudo through while running " + profile);
+    }
+  } finally { await rm(secret, { force: true }); }
   if (await t("/usr/bin/curl", ["-sS", "-m", "5", "-o", "/dev/null", "https://github.com"])) throw new Error("sandbox let a network call out");
 }
 
@@ -139,7 +146,7 @@ await Promise.all(Array.from({ length: Math.min(5, availableParallelism()) }, as
     const p = todo[i++];
     const id = idOf(p);
     const old = results[id]?.[ver];
-    if (!only && !isDue(old, p) && !(retry && old.status === "fail")) { n++; continue; }
+    if (!only && !isDue(old, p, os) && !(retry && old.status === "fail")) { n++; continue; }
     // Prefer the newest release tag. If that doesn't work, see whether the latest commit does.
     let r = p.tag ? await attempt(p, p.tag, cache) : null;
     if (r?.status !== "pass" && r?.status !== "error") {
@@ -147,8 +154,8 @@ await Promise.all(Array.from({ length: Math.min(5, availableParallelism()) }, as
       r = { ...latest, tagFailed: r?.message };
     }
     // A timeout or network problem never replaces a real result.
-    if (["error", "timeout"].includes(r.status) && ["pass", "fail"].includes(old?.status)) { console.error(`[${++n}/${todo.length}] kept the last result for ${id}: ${r.status}`); continue; }
-    (results[id] ??= {})[ver] = { ...r, sha: p.sha, tag: p.tag, at: new Date().toISOString() };
+    if (["error", "timeout"].includes(r.status) && ["pass", "fail"].includes(old?.status) && (old.os ?? "darwin") === os) { console.error(`[${++n}/${todo.length}] kept the last result for ${id}: ${r.status}`); continue; }
+    (results[id] ??= {})[ver] = { ...r, os, sha: p.sha, tag: p.tag, at: new Date().toISOString() };
     checked[r.status] = (checked[r.status] ?? 0) + 1;
     console.error(`[${++n}/${todo.length}] ${r.status} ${id}${r.status === "pass" ? "" : ": " + String(r.message).split("\n")[0].slice(0, 140)}`);
     if (n % 5 === 0) await writeFile("data/checks.json", perLine(results));

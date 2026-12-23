@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { latestTag, parseManifest, skipPath } from "./manifest.mjs";
 import { render, summary } from "./markdown.mjs";
 import { addArgs, doubts, idOf, isDue, isHiccup, isProgram, isLibrary, listed, mergeGrants, missingCaps, onlyBenchmarks, usedBy } from "./rules.mjs";
+import { sandboxed } from "./sandbox.mjs";
 
 test("reads a manifest, ignoring comments and nested names", () => {
   const m = parseManifest(`/// \`ssh\`: talks to servers.
@@ -85,12 +86,13 @@ test("network trouble isn't blamed on the package", () => {
 
 test("checks what is new, changed or unfinished, and failures again after a week", () => {
   const p = { sha: "1", tag: null }, now = Date.parse("2027-01-10T00:00:00Z");
-  const old = (status, at = "2027-01-09T00:00:00Z") => ({ sha: "1", tag: null, status, at });
-  assert.ok(isDue(undefined, p, now));
-  assert.ok(isDue(old("pass"), { ...p, sha: "2" }, now));
-  assert.ok(isDue(old("error"), p, now) && isDue(old("timeout"), p, now));
-  assert.ok(!isDue(old("pass", "2026-01-01T00:00:00Z"), p, now) && !isDue(old("fail"), p, now));
-  assert.ok(isDue(old("fail", "2027-01-01T00:00:00Z"), p, now));
+  const old = (status, at = "2027-01-09T00:00:00Z") => ({ sha: "1", tag: null, os: "linux", status, at });
+  assert.ok(isDue(undefined, p, "linux", now));
+  assert.ok(isDue({ ...old("pass"), os: undefined }, p, "linux", now), "a Mac result is checked again on Linux");
+  assert.ok(isDue(old("pass"), { ...p, sha: "2" }, "linux", now));
+  assert.ok(isDue(old("error"), p, "linux", now) && isDue(old("timeout"), p, "linux", now));
+  assert.ok(!isDue(old("pass", "2026-01-01T00:00:00Z"), p, "linux", now) && !isDue(old("fail"), p, "linux", now));
+  assert.ok(isDue(old("fail", "2027-01-01T00:00:00Z"), p, "linux", now));
 });
 
 test("refuses results that lost many packages, but accepts a new Blood version", () => {
@@ -106,6 +108,20 @@ test("spots a program that has no entry", () => {
   const c = { status: "fail", stage: "check", message: "`std.sys.Host` is the whole machine, and only a program root grants it: … (related.main) at main.blood:215:15" };
   assert.ok(isProgram("related", c));
   assert.ok(!isProgram("other", c) && !isProgram("related", { ...c, status: "pass" }) && !isProgram("related", undefined));
+});
+
+test("the Linux sandbox shows only what it lists, and has no network while checking", () => {
+  const at = { work: "/t/w", cache: "/t/c", toolchain: "/home/me/.blood/toolchains/v1" };
+  const [cmd, check] = sandboxed("check", at, ["blood", "check"], "linux");
+  const fetch = sandboxed("fetch", at, ["blood"], "linux")[1];
+  assert.equal(cmd, "/usr/bin/bwrap");
+  assert.ok(check.includes("--unshare-all") && !check.includes("--share-net") && fetch.includes("--share-net"));
+  const bound = (a, flag) => a.flatMap((x, i) => (x === flag ? [a[i + 1]] : []));
+  assert.deepEqual(bound(check, "--bind"), ["/t/w"]);
+  assert.deepEqual(bound(fetch, "--bind"), ["/t/c", "/t/w"]);
+  assert.ok(![...bound(check, "--ro-bind"), ...bound(fetch, "--ro-bind")].some((d) => ["/", "/home", "/home/me", "/run", "/var", "/etc"].includes(d)));
+  assert.throws(() => sandboxed("check", at, ["blood"], "win32"));
+  assert.throws(() => sandboxed("other", at, ["blood"], "linux"));
 });
 
 const base = { root: "https://github.com/a/b/blob/s/", dir: "https://github.com/a/b/blob/s/docs/" };

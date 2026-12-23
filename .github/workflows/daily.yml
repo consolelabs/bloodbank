@@ -17,12 +17,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -39,6 +38,12 @@ jobs:
           version=$(node -p 'JSON.parse(fs.readFileSync("data/official.json"))[0].version')
           gh api "repos/anomalyco/blood/contents/tools/install/install.sh?ref=v$version" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh" --version "$version"
+      - name: Prepare the sandbox
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy bubblewrap
+          # Ubuntu blocks bubblewrap for ordinary users by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check packages
         run: npm run check -- --minutes=240
       - uses: actions/upload-artifact@v7

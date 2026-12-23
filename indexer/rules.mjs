@@ -100,9 +100,11 @@ export function usedBy(all, packages) {
 /** Whether an install failed because of the network or GitHub, which says nothing about the package. */
 export const isHiccup = (message) => /could not resolve host|couldn't resolve|connection (reset|refused|timed out|closed)|operation timed out|network is (down|unreachable)|failed to connect|early eof|remote end hung up|unexpected disconnect|RPC failed|SSL_|TLS (connect|handshake)|returned error: (429|5\d\d)|HTTP (429|5\d\d)|rate limit/i.test(message ?? "");
 
-/** Whether to check a package now. Failures get another look each week, in case the cause was outside the package. */
-export function isDue(old, p, now = Date.now()) {
-  if (!old || old.sha !== p.sha || old.tag !== p.tag || old.status === "timeout" || old.status === "error") return true;
+/** Whether to check a package now. Failures get another look each week, in case the cause was outside the package.
+ * Results from another operating system are replaced, so the site never mixes them. */
+export function isDue(old, p, os, now = Date.now()) {
+  // The first results have no `os`; they came from a Mac.
+  if (!old || (old.os ?? "darwin") !== os || old.sha !== p.sha || old.tag !== p.tag || old.status === "timeout" || old.status === "error") return true;
   return old.status === "fail" && now - Date.parse(old.at) > 7 * 86_400_000;
 }
 

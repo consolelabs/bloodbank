@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { latestTag, parseManifest, skipPath } from "./manifest.mjs";
 import { render, summary } from "./markdown.mjs";
-import { addArgs, idOf, isLibrary, listed, mergeGrants, missingCaps, onlyBenchmarks, usedBy } from "./rules.mjs";
+import { addArgs, doubts, idOf, isDue, isHiccup, isProgram, isLibrary, listed, mergeGrants, missingCaps, onlyBenchmarks, usedBy } from "./rules.mjs";
 
 test("reads a manifest, ignoring comments and nested names", () => {
   const m = parseManifest(`/// \`ssh\`: talks to servers.
@@ -76,6 +76,36 @@ test("counts the other repositories that use a package, each once", () => {
   const http = { name: "http", source: "Blood" }, x = { name: "x", source: "Git", repo: "A/x", path: "" };
   const n = usedBy([{ repo: "b/app", deps: [http, x] }, { repo: "b/app", deps: [http] }, { repo: "a/x", deps: [x, { name: "http", source: "Workspace" }] }], list);
   assert.deepEqual([n.get(idOf(list[0])), n.get(idOf(list[1]))], [1, 1]);
+});
+
+test("network trouble isn't blamed on the package", () => {
+  for (const m of ["fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com", "error: RPC failed; curl 56", "The requested URL returned error: 503"]) assert.ok(isHiccup(m), m);
+  for (const m of ["a fetched package cannot be called 'cli': 'cli' is reserved", "package subdirectory blood in the fetched repository: NotFound", undefined]) assert.ok(!isHiccup(m), m);
+});
+
+test("checks what is new, changed or unfinished, and failures again after a week", () => {
+  const p = { sha: "1", tag: null }, now = Date.parse("2027-01-10T00:00:00Z");
+  const old = (status, at = "2027-01-09T00:00:00Z") => ({ sha: "1", tag: null, status, at });
+  assert.ok(isDue(undefined, p, now));
+  assert.ok(isDue(old("pass"), { ...p, sha: "2" }, now));
+  assert.ok(isDue(old("error"), p, now) && isDue(old("timeout"), p, now));
+  assert.ok(!isDue(old("pass", "2026-01-01T00:00:00Z"), p, now) && !isDue(old("fail"), p, now));
+  assert.ok(isDue(old("fail", "2027-01-01T00:00:00Z"), p, now));
+});
+
+test("refuses results that lost many packages, but accepts a new Blood version", () => {
+  const data = (n, checks) => ({ "discovered.json": { packages: Array(n).fill({}) }, "official.json": Array(100), "checks.json": checks });
+  const all = (v, k) => Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["p" + i, { [v]: { status: i < k ? "pass" : "fail" } }]));
+  assert.deepEqual(doubts(data(100, all("0.0.19", 9)), data(99, all("0.0.19", 9))), []);
+  assert.equal(doubts(data(100, all("0.0.19", 9)), data(40, all("0.0.19", 3))).length, 2);
+  const both = Object.fromEntries(Object.entries(all("0.0.19", 9)).map(([k, v]) => [k, { ...v, ...all("0.0.20", 2)[k] }]));
+  assert.deepEqual(doubts(data(100, all("0.0.19", 9)), data(100, both)), []);
+});
+
+test("spots a program that has no entry", () => {
+  const c = { status: "fail", stage: "check", message: "`std.sys.Host` is the whole machine, and only a program root grants it: … (related.main) at main.blood:215:15" };
+  assert.ok(isProgram("related", c));
+  assert.ok(!isProgram("other", c) && !isProgram("related", { ...c, status: "pass" }) && !isProgram("related", undefined));
 });
 
 const base = { root: "https://github.com/a/b/blob/s/", dir: "https://github.com/a/b/blob/s/docs/" };

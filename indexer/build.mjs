@@ -1,7 +1,7 @@
 // Turns data/*.json into the static site in dist/ and the index the CLI reads.
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { esc, render, summary } from "./markdown.mjs";
-import { addArgs, grantLines, idOf, listed, usedBy } from "./rules.mjs";
+import { addArgs, grantLines, idOf, isProgram, listed, usedBy } from "./rules.mjs";
 
 const NAME = "Blood Bank";
 const REPO = "https://github.com/consolelabs/bloodbank";
@@ -10,11 +10,16 @@ const read = async (f) => JSON.parse(await readFile(f, "utf8"));
 const disc = await read("data/discovered.json");
 const checks = await read("data/checks.json");
 const readmes = await read("data/readmes.json");
-const { packages, internal } = listed(disc.packages, await read("data/official.json"));
-const usage = usedBy(disc.packages, packages);
+const all = listed(disc.packages, await read("data/official.json"));
+const { internal } = all;
 const cmp = (a, b) => a.split(".").reduce((r, x, i) => r || x - b.split(".")[i], 0);
 const latest = [...new Set(Object.values(checks).flatMap((v) => Object.keys(v)))].sort(cmp).pop();
 if (!latest) throw new Error("no check results: run npm run check first");
+const packages = all.packages.filter((p) => !isProgram(p.name, checks[idOf(p)]?.[latest]));
+const usage = usedBy(disc.packages, packages);
+// Packages can share a name, so those say where they live.
+const same = Map.groupBy(packages, (p) => p.name);
+const where = (p) => (same.get(p.name).length > 1 ? (p.official ? "Blood's own" : idOf(p)) : "");
 
 // Every kind of access, mildest first. "Native" is ours: it stands for --allow-ffi.
 const CAPS = { Clock: "Clock", Random: "Random numbers", Stdio: "Terminal", Tty: "Interactive terminal", Scheduler: "Task scheduler", Env: "Environment", Fs: "Files", Net: "Network", Db: "Databases", Process: "Run programs", Native: "Native code" };
@@ -119,7 +124,7 @@ ${access.map(([k, l]) => `<button type="button" data-act="allow" data-v="${esc(k
 <div><div class="tabs need-js" role="group" aria-label="Which packages">${[["community", "Community", count((i) => !i.p.official)], ["own", "Blood's own", count((i) => i.p.official)], ["all", "All", items.length]].map(([v, l, n]) => `<button type="button" data-act="from" data-v="${v}" aria-pressed="false">${l} ${n}</button>`).join("")}</div>
 <div class="sorts need-js"><label for="sort">sort by</label><select id="sort"><option value="">recommended</option><option value="stars">most stars</option><option value="used">most used</option><option value="new">recently updated</option><option value="name">name</option></select>
 <div role="group" aria-label="Only show packages that have">${[["stars", "has stars"], ["release", "has a release"], ["license", "has a license"]].map(([k, l]) => `<button type="button" data-act="has" data-v="${k}" aria-pressed="false">${l}</button>`).join("")}</div></div>
-<div class="rows" id="list">${items.map((i) => `<a class="go" href="${esc(i.page)}index.html">${bag(i, "ico")}<b>${esc(i.p.name)}</b><span class="d">${esc(i.description || "No description")}</span><span class="st ${i.status}">${LABEL[i.status]}</span></a>`).join("\n")}</div></div></section></main>`;
+<div class="rows" id="list">${items.map((i) => `<a class="go" href="${esc(i.page)}index.html">${bag(i, "ico")}<span class="nm"><b>${esc(i.p.name)}</b>${where(i.p) ? `<small>${esc(where(i.p))}</small>` : ""}</span><span class="d">${esc(i.description || "No description")}</span><span class="st ${i.status}">${LABEL[i.status]}</span></a>`).join("\n")}</div></div></section></main>`;
 
 const TEXT = {
   works: (i) => `Installs and ${i.c.benchmarks ? "builds" : "type-checks"} on Blood ${latest}.`,
@@ -173,7 +178,7 @@ await writeFile("dist/about.html", shell("How checks work · " + NAME, "What " +
 for (const i of items) { await mkdir("dist/" + i.page, { recursive: true }); await writeFile("dist/" + i.page + "index.html", pkgPage(i)); }
 await writeFile("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${["", "about.html", ...items.map((i) => i.page)].map((x) => `<url><loc>${esc(SITE + x)}</loc></url>`).join("\n")}\n</urlset>\n`);
 await writeFile("dist/packages.js", "window.BLOOD_BANK = " + JSON.stringify({ access, status: labels, packages: items.map((i) => ({
-  id: i.id, name: i.p.name, version: i.p.version ?? "", description: i.description, repo: i.p.repo, source: source(i.p), own: !!i.p.official, license: i.license, status: i.status, type: i.type, tip: i.tip, needs: i.known ? i.needs : [], stars: i.stars, used: i.used, pushed: i.pushed, day: i.pushed ? day(i.pushed) : "", release: !!(i.p.official || i.p.tag),
+  id: i.id, name: i.p.name, version: i.p.version ?? "", description: i.description, repo: i.p.repo, source: source(i.p), own: !!i.p.official, license: i.license, status: i.status, type: i.type, tip: i.tip, where: where(i.p), needs: i.known ? i.needs : [], stars: i.stars, used: i.used, pushed: i.pushed, day: i.pushed ? day(i.pushed) : "", release: !!(i.p.official || i.p.tag),
   note: [benchNote(i), tagNote(i)].filter(Boolean).join(" "), error: ["fails", "no-install"].includes(i.status) ? i.c.message.split("\n").slice(0, 6).join("\n").slice(0, 700) : "",
   grants: i.need.grants.length ? grantLines(i.need.grants) : "", command: command(i), page: i.page + "index.html", hasApi: !!i.c?.api?.length,
   words: cut((i.c?.api ?? []).slice(0, 60).map((a) => a.name.split(".").slice(1).join(".")).join(" "), 800) })) }) + ";\n");

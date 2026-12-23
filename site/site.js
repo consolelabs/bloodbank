@@ -68,7 +68,7 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
   };
   const row = (p) => {
     const l = lacks(p);
-    return `<button type="button" class="go" data-act="open" data-v="${esc(p.id)}" aria-expanded="${S.open === p.id}">${bag(p, "ico")}<span class="nm"><b>${soft(p.name)}</b>${facts(p)}</span><span class="d">${esc(p.description || "No description")}</span><span class="st ${p.status}">${D.status[p.status]}${p.status === "works" && l.length ? `<small>needs ${esc(l.slice(-2).map((n) => LABEL[n].toLowerCase()).join(", "))}${l.length > 2 ? " and " + (l.length - 2) + " more" : ""}</small>` : ""}</span></button>${S.open === p.id ? detail(p) : ""}`;
+    return `<button type="button" class="go" data-act="open" data-v="${esc(p.id)}" aria-expanded="${S.open === p.id}">${bag(p, "ico")}<span class="nm"><b>${soft(p.name)}</b>${p.where ? `<small>${soft(p.where)}</small>` : ""}${facts(p)}</span><span class="d">${esc(p.description || "No description")}</span><span class="st ${p.status}">${D.status[p.status]}${p.status === "works" && l.length ? `<small>needs ${esc(l.slice(-2).map((n) => LABEL[n].toLowerCase()).join(", "))}${l.length > 2 ? " and " + (l.length - 2) + " more" : ""}</small>` : ""}</span></button>${S.open === p.id ? detail(p) : ""}`;
   };
   const draw = () => {
     const base = hits(), h = base.filter((p) => !S.status || p.status === S.status), any = S.allow.length === keys.length;

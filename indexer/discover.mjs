@@ -32,14 +32,15 @@ for (let page = 1; page <= 10; page++) {
     try { res = await gh(`search/code?q=${q}&per_page=100&page=${page}`); }
     catch { await sleep(30_000); }
   }
-  if (!res) { console.error("code search page " + page + " failed; continuing without it"); continue; }
+  if (!res) { console.error("code search failed at page " + page + "; continuing with the repositories already known"); break; }
   for (const i of res.items) if (/(^|\/)package\.blood$/.test(i.path)) repos.add(i.repository.full_name);
   if (res.items.length < 100) break;
   await sleep(7_000);
 }
 // 2. The blood-lang topic.
 for (let page = 1; page <= 10; page++) {
-  const res = await gh(`search/repositories?q=topic:blood-lang&per_page=100&page=${page}`);
+  const res = await gh(`search/repositories?q=topic:blood-lang&per_page=100&page=${page}`).catch(() => null);
+  if (!res) { console.error("topic search failed; continuing without it"); break; }
   for (const r of res.items) repos.add(r.full_name);
   if (res.items.length < 100) break;
 }
@@ -52,36 +53,86 @@ try {
 } catch { console.error("awesome-blood list unavailable; continuing without it"); }
 console.error(repos.size + " candidate repositories");
 
+const before = JSON.parse(await readFile("data/discovered.json", "utf8").catch(() => '{"packages":[]}')).packages;
+const known = Map.groupBy(before, (p) => p.repo);
+const everything = process.argv.includes("--all");
+
+// 4. Facts about every repository, 40 to a request, so a daily run stays far below GitHub's hourly limit.
 const problems = [];
-const found = (await pool([...repos].sort(), 8, async (full) => {
+const facts = new Map();
+const names = [...repos].sort();
+for (let at = 0; at < names.length; at += 40) {
+  const group = names.slice(at, at + 40);
+  const query = "{" + group.map((full, k) => {
+    const [owner, name] = full.split("/").map((s) => JSON.stringify(s));
+    return `r${k}: repository(owner: ${owner}, name: ${name}) { nameWithOwner isFork isArchived isPrivate stargazerCount pushedAt description licenseInfo { spdxId }
+      defaultBranchRef { target { oid } } refs(refPrefix: "refs/tags/", first: 100, orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) { nodes { name } } }`;
+  }).join("\n") + "}";
+  let res;
+  for (let tries = 0; tries < 3 && !res?.data; tries++) {
+    if (tries) await sleep(10_000);
+    // gh exits with an error when one repository is gone, but still prints the others.
+    const out = await run("gh", ["api", "graphql", "-f", "query=" + query], { maxBuffer: 64 << 20 }).then((r) => r.stdout, (e) => e.stdout);
+    try { res = JSON.parse(out); } catch { /* try again */ }
+  }
+  group.forEach((full, k) => {
+    const gone = res?.errors?.some((e) => e.type === "NOT_FOUND" && e.path?.[0] === "r" + k);
+    facts.set(full, res?.data?.["r" + k] ?? (gone ? "gone" : null));
+  });
+}
+
+/** The text of files in one repository at one commit, 50 to a request. */
+const texts = async (full, sha, paths) => {
+  const [owner, name] = full.split("/").map((s) => JSON.stringify(s));
+  const out = [];
+  for (let at = 0; at < paths.length; at += 50) {
+    const group = paths.slice(at, at + 50);
+    const query = `{ repository(owner: ${owner}, name: ${name}) { ${group.map((p, k) => `f${k}: object(expression: ${JSON.stringify(sha + ":" + p)}) { ... on Blob { text } }`).join("\n")} } }`;
+    const { stdout } = await run("gh", ["api", "graphql", "-f", "query=" + query], { maxBuffer: 64 << 20, timeout: 60_000 });
+    const files = JSON.parse(stdout).data.repository;
+    group.forEach((_, k) => out.push(files["f" + k]?.text ?? ""));
+  }
+  return out;
+};
+
+let read = 0;
+const found = (await pool(names, 8, async (full) => {
+  const repo = facts.get(full);
+  if (repo === "gone") return [];
   try {
-    const repo = await gh("repos/" + full);
-    if (repo.fork || repo.archived || repo.private) return [];
-    const head = await gh(`repos/${full}/commits/${encodeURIComponent(repo.default_branch)}`);
-    const tree = await gh(`repos/${full}/git/trees/${head.sha}?recursive=1`);
+    if (!repo) throw new Error("no answer from GitHub");
+    if (repo.isFork || repo.isArchived || repo.isPrivate || !repo.defaultBranchRef) return [];
+    const name = repo.nameWithOwner, sha = repo.defaultBranchRef.target.oid;
+    const about = { repo: name, sha, tag: latestTag(repo.refs.nodes.map((t) => t.name)), stars: repo.stargazerCount,
+      license: repo.licenseInfo?.spdxId ?? null, pushed: repo.pushedAt, repoDescription: repo.description ?? "" };
+    const old = known.get(name);
+    if (old && old[0].sha === sha && !everything) return old.map((p) => ({ ...p, ...about }));
+    read++;
+    const tree = await gh(`repos/${name}/git/trees/${sha}?recursive=1`);
     const files = tree.tree.filter((t) => t.type === "blob").map((t) => t.path);
     const paths = files.filter((p) => /(^|\/)package\.blood$/.test(p) && !skipPath(p));
-    if (!paths.length) return [];
-    const tag = latestTag((await gh(`repos/${full}/tags?per_page=100`)).map((t) => t.name));
+    // Nothing is listed from a repository with this many packages, and some hold thousands of generated ones.
+    if (paths.length > 200) { console.error("skipping " + name + ": " + paths.length + " packages"); return []; }
     const out = [];
-    for (const p of paths) {
-      const text = await gh(`repos/${full}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${head.sha}`, true);
-      const m = parseManifest(text);
+    const manifests = await texts(name, sha, paths);
+    for (const [k, p] of paths.entries()) {
+      const m = parseManifest(manifests[k]);
       if (!m) continue;
       const dir = p === "package.blood" ? "" : p.slice(0, -"/package.blood".length);
       const readme = files.find((f) => f.toLowerCase() === (dir ? dir + "/" : "").toLowerCase() + "readme.md");
-      out.push({ ...m, repo: repo.full_name, path: dir, sha: head.sha, tag, readmePath: readme ?? null,
-        stars: repo.stargazers_count, license: repo.license?.spdx_id ?? null, pushed: repo.pushed_at,
-        repoDescription: repo.description ?? "", siblings: paths.length });
+      out.push({ ...m, ...about, path: dir, readmePath: readme ?? null, siblings: paths.length });
     }
     return out;
   } catch (e) {
     problems.push(full + ": " + String(e.stderr || e.message).split("\n")[0]);
-    return [];
+    // A hiccup must not drop a package, so keep what we knew.
+    return known.get(full) ?? [];
   }
 })).flat();
+// A renamed repository can be found under both names.
+const once = [...new Map(found.map((p) => [p.repo + "/" + p.path, p])).values()].sort((a, b) => (a.repo + "/" + a.path < b.repo + "/" + b.path ? -1 : 1));
 
 await mkdir("data", { recursive: true });
-await writeFile("data/repos.json", JSON.stringify([...new Set(found.map((p) => p.repo))].sort(), null, 1) + "\n");
-await writeFile("data/discovered.json", JSON.stringify({ at: new Date().toISOString(), repos: repos.size, problems, packages: found }, null, 1));
-console.error(found.length + " packages; " + problems.length + " repositories could not be read");
+await writeFile("data/repos.json", JSON.stringify([...new Set(once.map((p) => p.repo))].sort(), null, 1) + "\n");
+await writeFile("data/discovered.json", JSON.stringify({ repos: repos.size, problems, packages: once }, null, 1));
+console.error(once.length + " packages; read " + read + " changed repositories; " + problems.length + " could not be read");

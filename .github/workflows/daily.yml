@@ -1,0 +1,83 @@
+# Finds new and changed packages, checks them, saves the results to data/ and publishes the site.
+#
+# Checking installs strangers' packages, so that job gets a read-only token, and check.mjs runs in a step
+# without any token. A separate job, which never touches a package, looks the results over and commits them.
+name: Daily check
+on:
+  workflow_dispatch:
+    inputs:
+      save:
+        description: Save the results and publish the site
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: daily
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm test
+      - name: Find packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run discover
+      - name: Install the newest Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'JSON.parse(fs.readFileSync("data/official.json"))[0].version')
+          gh api "repos/anomalyco/blood/contents/tools/install/install.sh?ref=v$version" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$version"
+      - name: Check packages
+        run: npm run check -- --minutes=240
+      - uses: actions/upload-artifact@v7
+        with:
+          name: data
+          path: data
+          retention-days: 7
+  save:
+    needs: check
+    if: github.event_name == 'schedule' || inputs.save
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: data
+          path: ${{ runner.temp }}/data
+      - run: node indexer/accept.mjs "$RUNNER_TEMP/data"
+      - run: npm run build
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Update package results"
+          git push || { git pull --rebase && git push; }
+  publish:
+    needs: save
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

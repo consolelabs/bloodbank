@@ -57,17 +57,19 @@ Every push to `main` builds and publishes the site with GitHub Actions.
 
 ## Refresh the data
 
-Results are refreshed by hand for now. This needs macOS on Apple Silicon, Node 22 or newer, Blood in `~/.blood`, and the GitHub CLI signed in.
+The `Daily check` workflow finds new and changed packages, checks them on a GitHub-hosted Mac, commits the results to `data/` and publishes the site. Failures get another try after a week. A new Blood release means everything is checked again.
+
+To run it by hand you need macOS on Apple Silicon, Node 22 or newer, Blood in `~/.blood`, and the GitHub CLI signed in.
 
 ```sh
-npm run discover   # finds packages: a few minutes
+npm run discover   # finds packages: about a minute
 npm run check      # checks new and changed ones: a full first run took over half an hour
 npm run build
 ```
 
 `npm run check -- --failed` tries failures again. `npm run check -- owner/repo` checks one repository.
 
-Results are kept per Blood version in `data/checks.json`, so history builds up as Blood releases.
+Results are kept per Blood version in `data/checks.json`, so history builds up as Blood releases. Only the newest version keeps full details.
 
 ## Safety
 
@@ -87,6 +89,7 @@ Packages are never run, and neither are their tests.
 | `indexer/discover.mjs`, `official.mjs`, `readmes.mjs` | Collect packages from GitHub |
 | `indexer/check.mjs` | Installs and type-checks each one |
 | `indexer/rules.mjs` | Which packages are listed, and how install commands are built |
+| `indexer/accept.mjs` | Refuses a run's results if they look broken |
 | `indexer/build.mjs` | Writes the site and `index.json` to `dist/` |
 | `site/` | Styles, script, fonts and images |
 | `cli/` | The command-line tool, in Blood |

@@ -2,14 +2,16 @@
 // Every step that touches a stranger's code runs in a macOS sandbox. Refuses to run without one.
 import { execFile } from "node:child_process";
 import { readFile, writeFile, mkdir, rm, mkdtemp, realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addArgs, grantLines, idOf, listed, mergeGrants, missingCaps, onlyBenchmarks } from "./rules.mjs";
+import { addArgs, grantLines, idOf, isDue, isHiccup, listed, mergeGrants, missingCaps, onlyBenchmarks, perLine } from "./rules.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const retry = process.argv.includes("--failed");
 const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
+// --minutes=N stops starting new checks after N minutes, so a run with a time limit can still save its results.
+const stopAt = Date.now() + 60_000 * (Number(process.argv.find((a) => a.startsWith("--minutes="))?.slice(10)) || Infinity);
 if (process.platform !== "darwin") throw new Error("check.mjs needs macOS: it relies on sandbox-exec");
 const blood = await realpath(join(homedir(), ".blood/default/blood"));
 const toolchain = dirname(blood);
@@ -34,12 +36,15 @@ const tidy = (s, work) => String(s).replaceAll(work, "").replace(/\.blood\/pkgs\
 async function proveSandbox() {
   const work = join(base, "proof");
   await mkdir(join(work, "tmp"), { recursive: true });
-  const t = (cmd, args) => new Promise((done) => execFile("/usr/bin/sandbox-exec",
-    ["-D", "WORK=" + work, "-D", "CACHE=" + work, "-D", "TOOLCHAIN=" + toolchain, "-f", join(here, "sandbox/check.sb"), cmd, ...args],
+  const t = (cmd, args, profile = "check") => new Promise((done) => execFile("/usr/bin/sandbox-exec",
+    ["-D", "WORK=" + work, "-D", "CACHE=" + work, "-D", "TOOLCHAIN=" + toolchain, "-f", join(here, "sandbox", profile + ".sb"), cmd, ...args],
     { timeout: 15000 }, (e) => done(!e)));
   if (!(await t("/usr/bin/touch", [join(work, "ok")]))) throw new Error("sandbox blocks writes it should allow");
   if (await t("/usr/bin/touch", [join(base, "escaped")])) throw new Error("sandbox let a write out");
-  if (await t("/bin/ls", [homedir()])) throw new Error("sandbox let the home folder be read");
+  for (const profile of ["check", "fetch"]) {
+    if (await t("/bin/ls", [homedir()], profile)) throw new Error("sandbox let the home folder be read while running " + profile);
+    if (await t("/usr/bin/touch", [join(base, "escaped-" + profile)], profile)) throw new Error("sandbox let a write out while running " + profile);
+  }
   if (await t("/usr/bin/curl", ["-sS", "-m", "5", "-o", "/dev/null", "https://github.com"])) throw new Error("sandbox let a network call out");
 }
 
@@ -71,7 +76,8 @@ async function attempt(p, ref, cache, extra = { caps: [], grants: {} }, round = 
       res = json(add.out);
     }
     if (add.code !== 0) {
-      return { status: add.code === "timeout" ? "timeout" : "fail", stage: "add", ref, need, message: tidy(res?.error || add.err || add.out, work) };
+      const message = tidy(res?.error || add.err || add.out, work);
+      return { status: add.code === "timeout" ? "timeout" : isHiccup(message + add.err) ? "error" : "fail", stage: "add", ref, need, message };
     }
     const chk = await sh("check", cache, work, dir, ["--json", "check"], 240_000);
     const cj = json(chk.out);
@@ -119,26 +125,36 @@ const { packages } = listed(
   JSON.parse(await readFile("data/official.json", "utf8")),
 );
 const results = JSON.parse(await readFile("data/checks.json", "utf8").catch(() => "{}"));
+// Only the newest Blood version needs details. Older ones keep their outcome, or this file would grow by megabytes a release.
+for (const versions of Object.values(results)) {
+  for (const v of Object.keys(versions)) if (v !== ver) versions[v] = { status: versions[v].status, stage: versions[v].stage, at: versions[v].at };
+}
 const todo = packages.filter((p) => !only || (p.repo + "/" + p.path).includes(only));
+const checked = {};
 let n = 0, i = 0;
-await Promise.all(Array.from({ length: 5 }, async () => {
+await Promise.all(Array.from({ length: Math.min(5, availableParallelism()) }, async () => {
   // Blood locks its package cache while it downloads, so workers sharing one would wait for each other.
   const cache = await mkdtemp(join(base, "cache-"));
-  while (i < todo.length) {
+  while (i < todo.length && Date.now() < stopAt) {
     const p = todo[i++];
     const id = idOf(p);
     const old = results[id]?.[ver];
-    if (old && old.sha === p.sha && old.tag === p.tag && old.status !== "timeout" && !only && !(retry && old.status === "fail")) { n++; continue; }
+    if (!only && !isDue(old, p) && !(retry && old.status === "fail")) { n++; continue; }
     // Prefer the newest release tag. If that doesn't work, see whether the latest commit does.
     let r = p.tag ? await attempt(p, p.tag, cache) : null;
-    if (r?.status !== "pass") {
+    if (r?.status !== "pass" && r?.status !== "error") {
       const latest = await attempt(p, p.sha, cache);
       r = { ...latest, tagFailed: r?.message };
     }
+    // A timeout or network problem never replaces a real result.
+    if (["error", "timeout"].includes(r.status) && ["pass", "fail"].includes(old?.status)) { console.error(`[${++n}/${todo.length}] kept the last result for ${id}: ${r.status}`); continue; }
     (results[id] ??= {})[ver] = { ...r, sha: p.sha, tag: p.tag, at: new Date().toISOString() };
+    checked[r.status] = (checked[r.status] ?? 0) + 1;
     console.error(`[${++n}/${todo.length}] ${r.status} ${id}${r.status === "pass" ? "" : ": " + String(r.message).split("\n")[0].slice(0, 140)}`);
-    if (n % 5 === 0) await writeFile("data/checks.json", JSON.stringify(results));
+    if (n % 5 === 0) await writeFile("data/checks.json", perLine(results));
   }
 }));
-await writeFile("data/checks.json", JSON.stringify(results));
+await writeFile("data/checks.json", perLine(results));
 await rm(base, { recursive: true, force: true });
+console.error("Blood " + ver + ". Checked now: " + (Object.entries(checked).map(([k, v]) => v + " " + k).join(", ") || "nothing new"));
+if (i < todo.length) console.error((todo.length - i) + " left for the next run");

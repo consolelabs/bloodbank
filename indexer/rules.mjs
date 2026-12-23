@@ -18,6 +18,13 @@ export function listed(discovered, official) {
   return { packages: [...official, ...keep], internal: libs.length - keep.length, apps: apps.size };
 }
 
+/**
+ * Whether the check showed this to be a program after all: it reaches for the whole machine in its own `main`,
+ * which Blood allows only in the program being run. Some programs have no `entry`, so the manifest alone can't tell.
+ */
+export const isProgram = (name, check) => check?.status === "fail" && check.stage === "check"
+  && (check.message ?? "").includes("only a program root grants it") && (check.message ?? "").includes("(" + name + ".main) at ");
+
 export const idOf = (p) => (p.official ? p.name : p.repo + (p.path ? "/" + p.path : ""));
 
 /** Arguments after `blood pkg` that add package `p` at `ref` with the access it asked for. */
@@ -88,4 +95,34 @@ export function usedBy(all, packages) {
     }
   }
   return new Map([...users].map(([id, s]) => [id, s.size]));
+}
+
+/** Whether an install failed because of the network or GitHub, which says nothing about the package. */
+export const isHiccup = (message) => /could not resolve host|couldn't resolve|connection (reset|refused|timed out|closed)|operation timed out|network is (down|unreachable)|failed to connect|early eof|remote end hung up|unexpected disconnect|RPC failed|SSL_|TLS (connect|handshake)|returned error: (429|5\d\d)|HTTP (429|5\d\d)|rate limit/i.test(message ?? "");
+
+/** Whether to check a package now. Failures get another look each week, in case the cause was outside the package. */
+export function isDue(old, p, now = Date.now()) {
+  if (!old || old.sha !== p.sha || old.tag !== p.tag || old.status === "timeout" || old.status === "error") return true;
+  return old.status === "fail" && now - Date.parse(old.at) > 7 * 86_400_000;
+}
+
+/** JSON with one key to a line, in order, so a day's changes stay small in git. */
+export const perLine = (o) => "{\n" + Object.keys(o).sort().map((k) => JSON.stringify(k) + ":" + JSON.stringify(o[k])).join(",\n") + "\n}\n";
+
+/** Reasons to distrust new data, given what is published now. Both are { "checks.json": …, "discovered.json": …, … }. */
+export function doubts(now, next) {
+  const out = [];
+  const count = (d) => d["discovered.json"].packages.length;
+  if (!(count(next) >= count(now) * 0.8)) out.push(`packages fell from ${count(now)} to ${count(next)}`);
+  if (!(next["official.json"].length >= now["official.json"].length * 0.8)) out.push("many of Blood's own packages are missing");
+  // A new Blood version can break many packages for real, so results are compared one version at a time.
+  const works = (d) => {
+    const by = {};
+    for (const versions of Object.values(d["checks.json"])) for (const [v, c] of Object.entries(versions)) if (c.status === "pass") by[v] = (by[v] ?? 0) + 1;
+    return by;
+  };
+  const a = works(now), b = works(next);
+  for (const v of Object.keys(a)) if (!((b[v] ?? 0) >= a[v] * 0.8)) out.push(`working packages on Blood ${v} fell from ${a[v]} to ${b[v] ?? 0}`);
+  for (const v of new Set(Object.values(next["checks.json"]).flatMap((x) => Object.keys(x)))) if (!b[v]) out.push("nothing works on Blood " + v);
+  return out;
 }

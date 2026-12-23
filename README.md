@@ -57,7 +57,7 @@ Every push to `main` builds and publishes the site with GitHub Actions.
 
 ## Refresh the data
 
-The `Daily check` workflow finds new and changed packages, checks them on a GitHub-hosted Linux machine, commits the results to `data/` and publishes the site. It has no timer yet, so results are refreshed by hand for now. Failures get another try after a week. A new Blood release means everything is checked again.
+The `Daily check` workflow finds new and changed packages, checks them on a GitHub-hosted Linux machine, commits the results to `data/` and publishes the site. It runs every day at 20:17 UTC. Failures get another try after a week. A new Blood release means everything is checked again.
 
 To run it by hand you need Linux with `bubblewrap`, or macOS on Apple Silicon, plus Node 22 or newer, Blood in `~/.blood`, and the GitHub CLI signed in. The published results come from Linux, and `npm run check` checks everything again if the last results came from another system.
 

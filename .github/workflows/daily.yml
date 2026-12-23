@@ -4,6 +4,8 @@
 # without any token. A separate job, which never touches a package, looks the results over and commits them.
 name: Daily check
 on:
+  schedule:
+    - cron: "17 20 * * *" # 20:17 UTC, 3:17 in the morning in Vietnam
   workflow_dispatch:
     inputs:
       save:

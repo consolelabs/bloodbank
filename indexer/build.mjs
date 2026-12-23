@@ -6,6 +6,10 @@ import { addArgs, grantLines, idOf, isProgram, listed, usedBy } from "./rules.mj
 const NAME = "Blood Bank";
 const REPO = "https://github.com/consolelabs/bloodbank";
 const SITE = "https://bloodbank.console.so/";
+// Cloudflare Web Analytics. The token is public: it only says which site a visit belongs to.
+// "spa": false matters: site.js changes the address as people search, and each letter would count as a visit.
+const BEACON = "https://static.cloudflareinsights.com/beacon.min.js";
+const BEACON_TOKEN = "30f4cfa13d354993b93519ba81e53070";
 const read = async (f) => JSON.parse(await readFile(f, "utf8"));
 const disc = await read("data/discovered.json");
 const checks = await read("data/checks.json");
@@ -94,7 +98,7 @@ const checkedAt = Object.values(checks).map((v) => v[latest]?.at).filter(Boolean
 const shell = (title, desc, path, root, body, scripts = "") => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#0a0a0a">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' ${BEACON}; connect-src https://cloudflareinsights.com/cdn-cgi/rum; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <link rel="canonical" href="${esc(SITE + path)}"><meta property="og:type" content="website"><meta property="og:site_name" content="${NAME}"><meta property="og:url" content="${esc(SITE + path)}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
 <meta property="og:image" content="${SITE}og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="${NAME}: a directory of packages for the Blood language">
@@ -106,7 +110,7 @@ ${body}
 <nav aria-label="Project links"><a href="${root}about.html">How checks work</a><a href="${REPO}" rel="noopener">GitHub</a><a href="${REPO}/issues" rel="noopener">Report a wrong result</a><a href="https://blood-lang.org" rel="noopener">Blood language</a></nav></div>
 <p>${NAME} is a community project. It isn't made by or affiliated with Blood or Anomaly.</p>
 <p>Checked ${day(checkedAt)} on Blood ${esc(latest)}, macOS arm64. "Works" means it installs and passes blood check. It isn't a security review.</p></div></footer>
-${scripts}<script src="${root}site.js" defer></script></body></html>
+${scripts}<script src="${root}site.js" defer></script><script type="module" src="${BEACON}" data-cf-beacon='{"token": "${BEACON_TOKEN}", "spa": false}'></script></body></html>
 `;
 const top = (root) => `<header class="wrap bar-top"><a class="brand" href="${root}index.html" aria-label="${NAME} home">${lockup}</a><a class="back" href="${root}index.html">All packages</a></header>`;
 const bag = (i, cls) => `<span class="${cls}" data-tip="${esc(i.tip)}"><span class="sr">${esc(i.tip.split("|")[0])}, </span><svg aria-hidden="true"><use href="#bag-${i.status}"/></svg><span class="t2" aria-hidden="true">${i.type}</span></span>`;
@@ -167,6 +171,7 @@ const about = `${top("")}<main class="wrap prose"><h1>How checks work</h1>
 <p>To be found, make your repository public and add the <code>blood-lang</code> topic. A comment starting with <code>///</code> at the top of <code>package.blood</code> becomes the description.</p>
 <h2>Stars and use</h2><p>Stars belong to a whole GitHub repository, so every package in one repository shows the same number. "Used by" counts the public projects we found that depend on a package. Blood has no central registry, so nobody can count downloads.</p>
 <p>"Recommended" puts working packages first, then ones with a repository or description of their own, then stars.</p>
+<h2>Visitor statistics</h2><p>We use Cloudflare Web Analytics to count visits and see which pages people read. Its script runs in your browser and sends Cloudflare the page address, the site you came from and how fast the page loaded. What you type in the search box isn't sent.</p>
 <h2>For tools</h2><p>The whole index is one file: <a href="index.json">index.json</a>.</p>
 <p class="dim">${items.length} packages listed, ${works} working on Blood ${esc(latest)}. Last checked ${day(checkedAt)}.</p></main>`;
 

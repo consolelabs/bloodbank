@@ -5,6 +5,7 @@ import { addArgs, grantLines, idOf, listed, usedBy } from "./rules.mjs";
 
 const NAME = "Blood Bank";
 const REPO = "https://github.com/consolelabs/bloodbank";
+const SITE = "https://bloodbank.console.so/";
 const read = async (f) => JSON.parse(await readFile(f, "utf8"));
 const disc = await read("data/discovered.json");
 const checks = await read("data/checks.json");
@@ -84,11 +85,16 @@ const lockup = `<span class="lockup"><svg viewBox="0 0 66 96" aria-hidden="true"
 const works = items.filter((i) => i.status === "works").length;
 const checkedAt = Object.values(checks).map((v) => v[latest]?.at).filter(Boolean).sort().pop();
 
-const shell = (title, desc, root, body, scripts = "") => `<!doctype html>
+// path is the page's address below SITE; link previews need full URLs.
+const shell = (title, desc, path, root, body, scripts = "") => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#0a0a0a">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<link rel="icon" href="${root}icon.svg" type="image/svg+xml"><link rel="stylesheet" href="${root}style.css"></head>
+<link rel="canonical" href="${esc(SITE + path)}"><meta property="og:type" content="website"><meta property="og:site_name" content="${NAME}"><meta property="og:url" content="${esc(SITE + path)}">
+<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
+<meta property="og:image" content="${SITE}og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="${NAME}: a directory of packages for the Blood language">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="${root}icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="${root}apple-touch-icon.png"><link rel="stylesheet" href="${root}style.css"></head>
 <body>${sprite}
 ${body}
 <footer class="foot"><div class="wrap"><div class="made"><a class="cl" href="https://console.so" rel="noopener"><span>built by</span><img src="${root}console-labs.png" alt="" width="30" height="30"><b>console_labs<i>_</i></b></a>
@@ -131,7 +137,7 @@ const pkgPage = (i) => {
   const blob = `https://github.com/${p.repo}/blob/${p.sha}/`;
   const versions = Object.keys(i.history).sort(cmp).reverse();
   const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  return shell(`${p.name} · ${NAME}`, i.description || p.name + ", a Blood package", root, `${top(root)}<main class="wrap pkg">
+  return shell(`${p.name} · ${NAME}`, i.description || p.name + ", a Blood package", i.page, root, `${top(root)}<main class="wrap pkg">
 <article class="det"><div class="main"><h1>${esc(p.name)}</h1><div class="state"><span class="stamp ${i.status}">${LABEL[i.status]}</span><span class="dim">${p.version ? "version " + esc(p.version) : "no version"}</span></div>
 ${i.description ? `<p>${esc(i.description)}</p>` : ""}<p class="dim">${esc(TEXT[i.status](i))}${i.c ? " Checked " + day(i.c.at) + "." : ""}</p>${[benchNote(i), tagNote(i)].filter(Boolean).map((t) => `<p class="dim">${esc(t)}</p>`).join("")}
 ${i.need.grants.length ? `<p class="dim">First add this inside Package { } in package.blood. It gives this package's own dependencies the access they need.</p>${copy(grantLines(i.need.grants))}<p class="dim">Then run:</p>` : ""}${copy(command(i))}
@@ -162,9 +168,10 @@ const about = `${top("")}<main class="wrap prose"><h1>How checks work</h1>
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist", { recursive: true });
 await cp("site", "dist", { recursive: true });
-await writeFile("dist/index.html", shell(NAME + ": Blood packages that install and type-check", "Search packages for the Blood programming language, with tested install commands.", "", home, `<script src="packages.js" defer></script>`));
-await writeFile("dist/about.html", shell("How checks work · " + NAME, "What " + NAME + " tests and what it doesn't.", "", about));
+await writeFile("dist/index.html", shell(NAME + ": Blood packages that install and type-check", "Search packages for the Blood programming language, with tested install commands.", "", "", home, `<script src="packages.js" defer></script>`));
+await writeFile("dist/about.html", shell("How checks work · " + NAME, "What " + NAME + " tests and what it doesn't.", "about.html", "", about));
 for (const i of items) { await mkdir("dist/" + i.page, { recursive: true }); await writeFile("dist/" + i.page + "index.html", pkgPage(i)); }
+await writeFile("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${["", "about.html", ...items.map((i) => i.page)].map((x) => `<url><loc>${esc(SITE + x)}</loc></url>`).join("\n")}\n</urlset>\n`);
 await writeFile("dist/packages.js", "window.BLOOD_BANK = " + JSON.stringify({ access, status: labels, packages: items.map((i) => ({
   id: i.id, name: i.p.name, version: i.p.version ?? "", description: i.description, repo: i.p.repo, source: source(i.p), own: !!i.p.official, license: i.license, status: i.status, type: i.type, tip: i.tip, needs: i.known ? i.needs : [], stars: i.stars, used: i.used, pushed: i.pushed, day: i.pushed ? day(i.pushed) : "", release: !!(i.p.official || i.p.tag),
   note: [benchNote(i), tagNote(i)].filter(Boolean).join(" "), error: ["fails", "no-install"].includes(i.status) ? i.c.message.split("\n").slice(0, 6).join("\n").slice(0, 700) : "",

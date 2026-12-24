@@ -25,7 +25,7 @@ export function parseManifest(text) {
       return dep;
     });
   return {
-    name, version: str(fields.version), entry: str(fields.entry), doc: doc.join(" ").trim(),
+    name, version: /^[\w.+-]{1,64}$/.test(str(fields.version) ?? "") ? str(fields.version) : null, entry: str(fields.entry), doc: doc.join(" ").trim(),
     caps: fields.caps === undefined ? null : list(fields.caps),
     ffi: /^true/.test(fields.ffi ?? "") || /\S/.test((fields.ffi ?? "").replace(/^(false|\[\s*\])/, "")),
     toolchain: str(fields.toolchain), deps,
@@ -68,7 +68,9 @@ function topFields(s) {
 }
 
 const SKIP = /(^|\/)(tests?|fixtures?[^/]*|conformance|smoke|probes?|examples?|samples?|vendor|vendored|third_party|node_modules|bench(es|marks?)?|prototypes?|experiments?|spikes?|lab|\.blood|upstream|compare|acceptance|demos?|e2e)(\/|$)/i;
-export const skipPath = (p) => SKIP.test(p.replace(/\/?package\.blood$/, ""));
+// Paths end up in commands that people paste, so ones with anything but ordinary characters are left out too.
+const ORDINARY = /^[\w@+., /-]*$/;
+export const skipPath = (p) => SKIP.test(p.replace(/\/?package\.blood$/, "")) || !ORDINARY.test(p);
 
 /** The highest plain semantic version tag (v1.2.3 or 1.2.3), or null. Prereleases don't count. */
 export function latestTag(tags) {

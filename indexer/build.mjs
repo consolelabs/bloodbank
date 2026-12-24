@@ -188,6 +188,6 @@ await writeFile("dist/packages.js", "window.BLOOD_BANK = " + JSON.stringify({ ac
   grants: i.need.grants.length ? grantLines(i.need.grants) : "", command: command(i), page: i.page + "index.html", hasApi: !!i.c?.api?.length,
   words: cut((i.c?.api ?? []).slice(0, 60).map((a) => a.name.split(".").slice(1).join(".")).join(" "), 800) })) }) + ";\n");
 await writeFile("dist/index.json", JSON.stringify({ format: 1, checked_at: checkedAt, blood: latest, packages: items.map((i) => ({
-  id: i.id, name: i.p.name, version: i.p.version ?? "", description: safe(i.description), repo: i.p.repo, official: !!i.p.official, stars: i.p.stars,
-  license: i.p.license ?? "", status: i.status, message: i.status === "works" ? benchNote(i) : safe(i.c?.message ?? ""), args: i.args, access: i.caps, native: i.native, grants: i.need.grants })) }));
+  id: safe(i.id), name: i.p.name, version: safe(i.p.version ?? ""), description: safe(i.description), repo: i.p.repo, official: !!i.p.official, stars: i.p.stars,
+  license: safe(i.p.license ?? ""), status: i.status, message: i.status === "works" ? benchNote(i) : safe(i.c?.message ?? ""), args: i.args, access: i.caps, native: i.native, grants: i.need.grants })) }));
 console.error(`${items.length} packages, ${works} working on ${latest}; ${internal} app-internal packages left out`);

@@ -36,6 +36,14 @@ test("tests, examples and vendored code are skipped; ordinary folders aren't", (
   for (const p of ["package.blood", "pkg/contest/package.blood", "latest/package.blood"]) assert.ok(!skipPath(p), p);
 });
 
+test("a package can't put shell or terminal codes in its version or folder", () => {
+  const version = (v) => parseManifest(`Package {\n  name: "a"\n  version: "${v}"\n}`).version;
+  assert.equal(version("1.2.3-rc.1+b"), "1.2.3-rc.1+b");
+  for (const v of ["1\u001b[2K", "1; rm x", "$(x)"]) assert.equal(version(v), null);
+  for (const p of ["lib;x", "a\u001b[31m", "a'b", "$(x)", "a\nb"]) assert.ok(skipPath(p + "/package.blood"), p);
+  assert.ok(!skipPath("packages/my lib/package.blood"));
+});
+
 test("tags sort by number, not text", () => {
   assert.equal(latestTag(["v0.9.0", "v0.10.0", "v0.11.0-rc1", "nightly"]), "v0.10.0");
   assert.equal(latestTag(["nightly"]), null);

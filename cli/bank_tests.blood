@@ -98,3 +98,8 @@ test "update saves a good index and keeps the old one when the new one is bad" {
         assert run_update("/home/index.json", "http://example.com/index.json")? == 1
     }
 }
+
+test "what strangers wrote can't control the terminal or the shell" {
+    assert printable("1.0\u{1b}[2K\u{9b}é\u{202e}x\ny") == "1.0[2Kéx\ny"
+    assert command_line(["pkg", "add", "github:a/b@v1.0.0", "--path", "lib;touch x", "it's"]) == "blood pkg add github:a/b@v1.0.0 --path 'lib;touch x' 'it'\\''s'"
+}

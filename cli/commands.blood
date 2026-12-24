@@ -1,11 +1,12 @@
 /// The commands. They reach the machine only through services, so tests can replace it.
 namespace bloodbank
 
-priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+/// Everything printed goes through here or [[complain]], since most of it was written by strangers.
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${printable(line)}\n")? }
 
 /// Prints `why` as an error and gives the exit status for it.
 pub fn complain(why: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("bloodbank: $why")
+    std.sys.Stdio.eprintln("bloodbank: ${printable(why)}")
     1
 }
 
@@ -53,7 +54,7 @@ pub fn run_info(index: Index, name: str) -> u8 needs { std.sys.Stdio } fails { s
     say("Source:  https://github.com/${p.repo}")?
     say("License: ${if p.license.len() > 0 { p.license.clone() } else { "not stated on GitHub" }}")?
     say("Can use: ${access_text(p)}")?
-    say("Install: blood ${std.text.join(p.args, " ")}")?
+    say("Install: ${command_line(p.args)}")?
     0
 }
 
@@ -79,7 +80,7 @@ needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, st
     if !is_add(p.args) { fail .BadIndex("its entry for ${p.name} isn't an install command") }
     if opts.dry_run {
         if p.grants.len() > 0 { say("Add to package.blood:\n${grant_block(p.grants, "    ")}")? }
-        say("blood ${std.text.join(p.args, " ")}")?
+        say(command_line(p.args))?
         return 0
     }
     if !p.works() && !opts.force {
@@ -97,7 +98,7 @@ needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, st
     let before = std.sys.Fs.read_text("package.blood")?
     if p.grants.len() > 0 {
         let .Some(edited) = with_grants(before, p.grants) else {
-            return complain("your package.blood already has grants. Add these to them, then run the command below:\n${grant_block(p.grants, "    ")}blood ${std.text.join(p.args, " ")}")
+            return complain("your package.blood already has grants. Add these to them, then run the command below:\n${grant_block(p.grants, "    ")}${command_line(p.args)}")
         }
         std.sys.Fs.write_atomic("package.blood", std.bytes.of_str(edited))?
     }

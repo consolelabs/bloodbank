@@ -98,7 +98,7 @@ const checkedAt = Object.values(checks).map((v) => v[latest]?.at).filter(Boolean
 const shell = (title, desc, path, root, body, scripts = "") => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#0a0a0a">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' ${BEACON}; connect-src https://cloudflareinsights.com/cdn-cgi/rum; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' ${BEACON}; connect-src https://cloudflareinsights.com/cdn-cgi/rum; img-src 'self'; font-src 'self'; base-uri 'none'; form-action https://letters.console.so">
 <link rel="canonical" href="${esc(SITE + path)}"><meta property="og:type" content="website"><meta property="og:site_name" content="${NAME}"><meta property="og:url" content="${esc(SITE + path)}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
 <meta property="og:image" content="${SITE}og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="${NAME}: a directory of packages for the Blood language">
@@ -128,7 +128,11 @@ ${access.map(([k, l]) => `<button type="button" data-act="allow" data-v="${esc(k
 <div><div class="tabs need-js" role="group" aria-label="Which packages">${[["community", "Community", count((i) => !i.p.official)], ["own", "Blood's own", count((i) => i.p.official)], ["all", "All", items.length]].map(([v, l, n]) => `<button type="button" data-act="from" data-v="${v}" aria-pressed="false">${l} ${n}</button>`).join("")}</div>
 <div class="sorts need-js"><label for="sort">sort by</label><select id="sort"><option value="">recommended</option><option value="stars">most stars</option><option value="used">most used</option><option value="new">recently updated</option><option value="name">name</option></select>
 <div role="group" aria-label="Only show packages that have">${[["stars", "has stars"], ["release", "has a release"], ["license", "has a license"]].map(([k, l]) => `<button type="button" data-act="has" data-v="${k}" aria-pressed="false">${l}</button>`).join("")}</div></div>
-<div class="rows" id="list">${items.map((i) => `<a class="go" href="${esc(i.page)}index.html">${bag(i, "ico")}<span class="nm"><b>${esc(i.p.name)}</b>${where(i.p) ? `<small>${esc(where(i.p))}</small>` : ""}</span><span class="d">${esc(i.description || "No description")}</span><span class="st ${i.status}">${LABEL[i.status]}</span></a>`).join("\n")}</div></div></section></main>`;
+<div class="rows" id="list">${items.map((i) => `<a class="go" href="${esc(i.page)}index.html">${bag(i, "ico")}<span class="nm"><b>${esc(i.p.name)}</b>${where(i.p) ? `<small>${esc(where(i.p))}</small>` : ""}</span><span class="d">${esc(i.description || "No description")}</span><span class="st ${i.status}">${LABEL[i.status]}</span></a>`).join("\n")}</div></div></section>
+<form class="wrap band tell" method="post" action="https://letters.console.so/join"><div class="rail"><img src="icon.svg" alt="" width="44" height="44"><h2>Liked this? We make a new one often.</h2></div>
+<div><p>One mail when the next thing is ready. Nothing else.</p><input type="hidden" name="site" value="bloodbank.console.so"><div class="sr" aria-hidden="true"><input name="leave_empty" tabindex="-1" autocomplete="off"></div>
+<div class="row"><label class="sr" for="tell-mail">Your mail address</label><input id="tell-mail" type="email" name="mail" placeholder="your mail" autocomplete="email" maxlength="254" required><button>Tell me</button></div>
+<p class="note">We keep only your mail. Leave with one click. <a href="https://letters.console.so/privacy">What we keep</a></p></div></form></main>`;
 
 const TEXT = {
   works: (i) => `Installs and ${i.c.benchmarks ? "builds" : "type-checks"} on Blood ${latest}.`,

@@ -97,7 +97,7 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
   $("#sort").addEventListener("change", (e) => { S.sort = e.target.value; draw(); });
   $("#q").addEventListener("input", (e) => { S.q = e.target.value; draw(); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "/" && e.target.id !== "q" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $("#q").focus(); }
+    if (e.key === "/" && !e.target.matches?.("input, textarea") && !e.target.isContentEditable && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $("#q").focus(); }
     if (e.key === "Escape") { hideTip(); if (S.open) { S.open = ""; draw(); } }
   });
   document.addEventListener("click", (e) => {

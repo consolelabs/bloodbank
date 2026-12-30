@@ -34,7 +34,7 @@ const D = window.BLOOD_BANK;
 if (D) {
   const all = D.packages, keys = D.access.map((a) => a[0]), LABEL = Object.fromEntries(D.access);
   const url = new URLSearchParams(location.search);
-  const S = { q: url.get("q") ?? "", from: url.get("from"), status: D.status[url.get("status")] ? url.get("status") : "", allow: url.has("allow") ? url.get("allow").split(",").filter((k) => keys.includes(k)) : keys, sort: ["stars", "used", "new", "name"].includes(url.get("sort")) ? url.get("sort") : "", has: (url.get("has") ?? "").split(",").filter((k) => ["stars", "release", "license"].includes(k)), open: "" };
+  const S = { q: url.get("q") ?? "", from: url.get("from"), status: D.status[url.get("status")] ? url.get("status") : "", allow: url.has("allow") ? url.get("allow").split(",").filter((k) => keys.includes(k)) : keys, sort: ["stars", "used", "new", "name"].includes(url.get("sort")) ? url.get("sort") : "", has: (url.get("has") ?? "").split(",").filter((k) => ["stars", "release", "license"].includes(k)), page: Number.parseInt(url.get("page"), 10) || 1, open: "" };
   if (!["community", "own", "all"].includes(S.from)) S.from = null;
   // A search looks everywhere until a tab is picked.
   const from = () => S.from ?? (S.q.trim() ? "all" : "community");
@@ -70,6 +70,14 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
     const l = lacks(p);
     return `<button type="button" class="go" data-act="open" data-v="${esc(p.id)}" aria-expanded="${S.open === p.id}">${bag(p, "ico")}<span class="nm"><b>${soft(p.name)}</b>${p.where ? `<small>${soft(p.where)}</small>` : ""}${facts(p)}</span><span class="d">${esc(p.description || "No description")}</span><span class="st ${p.status}">${D.status[p.status]}${p.status === "works" && l.length ? `<small>needs ${esc(l.slice(-2).map((n) => LABEL[n].toLowerCase()).join(", "))}${l.length > 2 ? " and " + (l.length - 2) + " more" : ""}</small>` : ""}</span></button>${S.open === p.id ? detail(p) : ""}`;
   };
+  const PER_PAGE = 25;
+  // The first, the last and the pages around this one. A gap of a single page shows that page instead of dots.
+  const pager = (page, pages) => {
+    if (pages < 2) return "";
+    const shown = Array.from({ length: pages }, (_, i) => i + 1).filter((n) => n === 1 || n === pages || Math.abs(n - page) <= 1 || (n === 2 && page === 4) || (n === pages - 1 && page === pages - 3));
+    const step = (n, text) => `<button type="button" data-act="page" data-v="${n}"${n < 1 || n > pages ? " disabled" : ""}>${text}</button>`;
+    return step(page - 1, "previous") + shown.map((n, i) => `${i && n - shown[i - 1] > 1 ? '<span aria-hidden="true">…</span>' : ""}<button type="button" data-act="page" data-v="${n}" aria-label="Page ${n}"${n === page ? ' aria-current="page"' : ""}>${n}</button>`).join("") + step(page + 1, "next");
+  };
   const draw = () => {
     const base = hits(), h = base.filter((p) => !S.status || p.status === S.status), any = S.allow.length === keys.length;
     const n = (s) => base.filter((p) => p.status === s).length;
@@ -80,9 +88,15 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
     for (const t of document.querySelectorAll("[data-act=allow]")) { const on = S.allow.includes(t.dataset.v); t.setAttribute("aria-pressed", on); t.firstElementChild.className = "well" + (on ? " yes" : ""); }
     for (const t of document.querySelectorAll("[data-act=has]")) t.setAttribute("aria-pressed", S.has.includes(t.dataset.v));
     const works = h.filter((p) => p.status === "works"), yes = works.filter((p) => !lacks(p).length), no = works.filter((p) => lacks(p).length), bad = h.filter((p) => p.status !== "works");
-    const part = (title, l) => l.length ? `<h3 class="part">${title} <span class="dim">${l.length}</span></h3>${l.map(row).join("")}` : "";
-    $("#count").textContent = any ? plural(h.length, "package") + (S.status ? ", only “" + D.status[S.status] + "”" : "") : yes.length + " of " + plural(works.length, "working package") + " fit your project.";
-    $("#list").innerHTML = !h.length ? '<p class="none">No package matches. Try a shorter word, fewer filters, or the All tab.</p>' : any ? h.map(row).join("") : part("Fits your project", yes) + part("Needs more access", no) + part("Doesn't work yet", bad);
+    // Pages run through the list in the order it is shown, so a group can carry on over several of them.
+    const order = any ? h : [...yes, ...no, ...bad], pages = Math.max(1, Math.ceil(order.length / PER_PAGE));
+    S.page = Math.min(Math.max(1, S.page), pages);
+    const first = (S.page - 1) * PER_PAGE, now = order.slice(first, first + PER_PAGE), here = new Set(now);
+    const part = (title, l) => { const some = l.filter((p) => here.has(p)); return some.length ? `<h3 class="part">${title} <span class="dim">${l.length}</span></h3>${some.map(row).join("")}` : ""; };
+    $("#count").textContent = (any ? plural(h.length, "package") + (S.status ? ", only “" + D.status[S.status] + "”" : "") + "." : yes.length + " of " + plural(works.length, "working package") + " fit your project.") + (pages > 1 ? ` Showing ${first + 1} to ${first + now.length}${any ? "" : ` of ${order.length}`}.` : "");
+    $("#list").innerHTML = !h.length ? '<p class="none">No package matches. Try a shorter word, fewer filters, or the All tab.</p>' : any ? now.map(row).join("") : part("Fits your project", yes) + part("Needs more access", no) + part("Doesn't work yet", bad);
+    $("#pages").innerHTML = pager(S.page, pages);
+    $("#pages").hidden = pages < 2;
     const u = new URLSearchParams();
     if (S.q.trim()) u.set("q", S.q.trim());
     if (S.from) u.set("from", S.from);
@@ -90,12 +104,13 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
     if (S.sort) u.set("sort", S.sort);
     if (S.has.length) u.set("has", S.has.join(","));
     if (!any) u.set("allow", S.allow.join(","));
+    if (S.page > 1) u.set("page", S.page);
     try { history.replaceState(null, "", u.size ? "?" + u : location.pathname); } catch { /* opened from disk */ }
   };
   $("#q").value = S.q;
   $("#sort").value = S.sort;
-  $("#sort").addEventListener("change", (e) => { S.sort = e.target.value; draw(); });
-  $("#q").addEventListener("input", (e) => { S.q = e.target.value; draw(); });
+  $("#sort").addEventListener("change", (e) => { S.sort = e.target.value; S.page = 1; draw(); });
+  $("#q").addEventListener("input", (e) => { S.q = e.target.value; S.page = 1; draw(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && !e.target.matches?.("input, textarea") && !e.target.isContentEditable && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $("#q").focus(); }
     if (e.key === "Escape") { hideTip(); if (S.open) { S.open = ""; draw(); } }
@@ -104,6 +119,9 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
     const b = e.target.closest("[data-act]");
     if (!b) return;
     const { act, v } = b.dataset;
+    // Anything that changes which packages are listed starts again from the first page.
+    if (act !== "open") S.page = act === "page" ? Number(v) : 1;
+    if (act === "page") S.open = "";
     if (act === "clear") { S.q = $("#q").value = ""; $("#q").focus(); }
     if (act === "from") S.from = v;
     if (act === "status") S.status = S.status === v ? "" : v;
@@ -114,6 +132,7 @@ ${p.needs.length ? `<div><dt>Can use</dt><dd><ul>${p.needs.map((n) => `<li>${esc
     if (act === "allow-all") S.allow = keys;
     draw();
     if (act === "open" || act === "status") [...document.querySelectorAll("[data-act=" + act + "]")].find((x) => x.dataset.v === v)?.focus({ preventScroll: true });
+    if (act === "page") { $("#list").focus({ preventScroll: true }); $("#list").scrollIntoView(); }
   });
   document.documentElement.classList.add("js");
   draw();
